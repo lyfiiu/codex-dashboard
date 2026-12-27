@@ -1,0 +1,3 @@
+The scoring engine, reference bank, provenance file and MIT license are from [xqy2006/ModelTrace](https://github.com/xqy2006/ModelTrace/tree/9dfc8ae9e6a162b5a7f27e088bf7db7e2ecca6ab/codex-plugin/modeltrace-guard). The numerical task in probe.mjs adapts the Chinese wording of scripts/prompts.mjs. The desktop integration requests a fresh, independent sample. No hooks from the source plugin are installed.
+
+The source files scripts/fingerprint-core.mjs, assets/unified_bank.json and assets/provenance.json are bundled without functional changes. loadBank checks the bank and scoring code against the upstream LF-normalized SHA-256 values. The sample and response handling in this port have not been independently calibrated.

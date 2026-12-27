@@ -1,0 +1,8 @@
+node_modules/
+ui-results/
+runtime.json
+resume-claims/
+*.log
+*.zip
+.env*
+Thumbs.db

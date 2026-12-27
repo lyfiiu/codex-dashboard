@@ -1,0 +1,216 @@
+// Each metric owns its button, popup and keyboard controls. All CSS remains in Shadow DOM.
+module.exports=function installDashboard(createTheme,createViews,css){
+  const key='__codexAntigrativePulse';
+  window[key]?.dispose();
+  const host=document.createElement('div');
+  host.id='codex-antigrative-dashboard';
+  host.style.cssText='position:fixed;inset:0;z-index:995;pointer-events:none';
+  document.body.append(host);
+  const root=host.attachShadow({mode:'open'}), theme=createTheme();
+  const {make,names,render,icon,ring,getWindow,duration,money}=createViews(document);
+  make(root,'style','',theme.shadowCss()+css);
+  const controller=theme.attach(host,{embedded:true});
+  const strip=make(root,'div','strip');
+  strip.setAttribute('role','toolbar');strip.setAttribute('aria-label','Codex 用量');
+  strip.hidden=true;
+  const entries=new Map();
+  let anchor,id=null,data=null,selected=null,pin=false,queued=null,clock,watch,hover,leave,frame;
+  const open=()=>entries.get(selected);
+  function dismiss(){
+    clearTimeout(hover);clearTimeout(leave);
+    const view=open();
+    if(view){view.panel.hidden=true;view.button.setAttribute('aria-expanded','false')}
+    selected=null;pin=false;
+  }
+  function choose(name,sticky=false){
+    if(!data||strip.hidden)return;
+    if(selected!==name)dismiss();
+    clearTimeout(leave);clearTimeout(hover);
+    selected=name;pin=sticky;
+    const view=open();view.panel.hidden=false;view.button.setAttribute('aria-expanded','true');
+    paint();position();
+  }
+  function later(){
+    clearTimeout(leave);clearTimeout(hover);
+    if(!pin)leave=setTimeout(dismiss,240);
+  }
+  function send(what){
+    if(!data?.s||!id||queued)return;
+    pin=true;
+    open().rev=null;
+    queued={what,id,turnId:data.s.turnId,model:data.s.model,provider:data.s.provider,effort:data.s.effort};
+  }
+  function paint(){
+    const view=open();if(!view||!data)return;
+    const {s,h,report,resume}=data;
+    const filter=selected==='fp'?[s.requested,s.reported,s.fp,s.provider,s.effort,s.reading,report]:
+      selected==='five'||selected==='week'?[s.limits,s.limitAt,h?.windows,resume, Math.floor(Date.now()/60000)]:
+      selected==='history'?[h]:[s.at,s.total,s.ttft,s.context,s.turn,s.partial,s.reading,s.compactions,h?.current?.usd];
+    const rev=JSON.stringify(filter);
+    if(!queued && rev!==view.rev){
+      const before=view.panel.scrollTop;
+      const focused=view.body.contains(root.activeElement);
+      view.body.replaceChildren();render(selected,view.body,data,send);view.rev=rev;
+      if(focused)view.body.querySelector('button')?.focus({preventScroll:true});
+      view.panel.scrollTop=before;
+    }
+    for(const el of view.panel.querySelectorAll('[data-until]'))el.textContent=duration(Number(el.dataset.until));
+  }
+  for(const [name,label] of Object.entries(names)){
+    const button=make(strip,'button','metric');
+    button.type='button';button.dataset.id=name;
+    button.setAttribute('aria-label',label);button.setAttribute('aria-expanded','false');
+    button.setAttribute('aria-controls','panel-'+name);
+    const glyph=make(button,'span');
+    if(name==='five'||name==='week')make(glyph,'b','',name==='five'?'5h':'7d');
+    else if(name!=='context')icon(glyph,name);
+    const value=make(button,'span','number');
+    const unit=make(button,'span','small',name==='speed'?'t/s':'');
+    if(name!=='speed')unit.hidden=true;
+    const panel=make(root,'section','menu');
+    panel.id='panel-'+name;panel.hidden=true;
+    panel.setAttribute('role','dialog');panel.setAttribute('aria-label',label);
+    const head=make(panel,'div','head');
+    make(head,'span','',label);
+    const exit=make(head,'button','exit');exit.type='button';
+    exit.setAttribute('aria-label','关闭');icon(exit,'close');
+    const body=make(panel,'div','body');
+    const view={button,glyph,value,unit,panel,body,rev:null};
+    entries.set(name,view);
+    exit.onclick=dismiss;
+    panel.onpointerenter=()=>{clearTimeout(leave);clearTimeout(hover)};
+    panel.onpointerleave=later;
+    button.onpointerenter=()=>{
+      clearTimeout(hover);clearTimeout(leave);
+      if(!pin)hover=setTimeout(()=>choose(name),selected?85:180);
+    };
+    button.onpointerleave=later;
+    button.onclick=()=>pin&&selected===name?dismiss():choose(name,true);
+    button.onkeydown=e=>{
+      const keys=[...entries.keys()];
+      if(['ArrowLeft','ArrowRight'].includes(e.key)){
+        e.preventDefault();e.stopPropagation();
+        const next=keys[(keys.indexOf(name)+(e.key==='ArrowLeft'?-1:1)+keys.length)%keys.length];
+        entries.get(next).button.focus();choose(next,true);
+      }
+      if(e.key==='ArrowUp'){e.preventDefault();choose(name,true);view.body.querySelector('button')?.focus()}
+    };
+  }
+  function detect(){
+    for(const editor of document.querySelectorAll('.ProseMirror[contenteditable=true]')){
+      if(!editor.offsetWidth||!editor.offsetHeight||editor.closest('[inert],[aria-hidden="true"]'))continue;
+      const footer=editor.closest('[class*="ComposerLayoutFooter-"]')||editor.closest('form');
+      if(!footer)continue;
+      let node=footer;
+      for(let i=0;i<10&&node;i++,node=node.parentElement){
+        const tags=node.querySelectorAll('[data-above-composer-conversation-id]');
+        if(!tags.length)continue;
+        if(tags.length>1)break;
+        const current=tags[0].getAttribute('data-above-composer-conversation-id').replace(/^local:/,'');
+        if(/^[a-f0-9-]{36}$/i.test(current))return {footer,editor,current};
+        break;
+      }
+    }
+    return null;
+  }
+  function scan(){
+    anchor=detect();
+    if((anchor?.current??null)!==id){
+      id=anchor?.current??null;data=null;queued=null;strip.hidden=true;dismiss();
+      for(const view of entries.values())view.rev=null;
+    }
+    return id;
+  }
+  function position(){
+    const view=open();if(!view)return;
+    const b=view.button.getBoundingClientRect();
+    const width=view.panel.offsetWidth;
+    const left=Math.min(innerWidth-width-10,Math.max(10,Math.round(b.left+b.width/2-width/2)));
+    view.panel.style.left=left+'px';
+    view.panel.style.bottom=(innerHeight-b.top+6)+'px';
+    view.panel.style.maxHeight=Math.max(90,b.top-18)+'px';
+  }
+  function layout(){
+    if(!anchor?.footer.isConnected||!anchor.editor.offsetWidth||!data?.s){strip.hidden=true;dismiss();return}
+    const box=anchor.footer.getBoundingClientRect(), edit=anchor.editor.getBoundingClientRect();
+    const controls=[...anchor.footer.querySelectorAll('button,[role=button]')].map(el=>el.getBoundingClientRect())
+      .filter(r=>r.width>0&&r.height>0&&r.top>=edit.bottom-5&&r.top<box.bottom);
+    if(!controls.length){strip.hidden=true;dismiss();return}
+    const cy=Math.max(...controls.map(r=>r.top+r.height/2));
+    const row=controls.filter(r=>r.top<=cy&&r.bottom>=cy).sort((a,b)=>a.left-b.left);
+    const gaps=row.map((r,i)=>[i?row[i-1].right:box.left+5,r.left]).sort((a,b)=>(b[1]-b[0])-(a[1]-a[0]));
+    const [left,right]=gaps[0],space=Math.floor(right-left-10);
+    if(space<25||cy>innerHeight||cy<0){strip.hidden=true;dismiss();return}
+    strip.hidden=false;
+    strip.style.maxWidth=space+'px';
+    const {s,h,report,resume}=data;
+    const limit=mins=>{
+      const w=getWindow(s,h,mins);
+      return w&&w.end>Date.now()&&Number.isFinite(w.used)?Math.max(0,Math.round(100-w.used))+'%':'—';
+    };
+    const labels={speed:Number.isFinite(s.rate)?s.rate.toFixed(1):'—',total:s.total,cache:s.cache,
+      history:Number.isFinite(h?.current?.usd)?money(h.current.usd):'',fp:'',five:limit(300),week:limit(10080),context:''};
+    const ctx=entries.get('context');
+    if(!ctx.glyph.childNodes.length||ctx.fraction!==s.fraction){
+      ctx.glyph.replaceChildren();ring(ctx.glyph,s.fraction);ctx.fraction=s.fraction;
+    }
+    ctx.button.setAttribute('aria-label','上下文窗口 '+s.context);
+    entries.get('fp').button.dataset.tone=s.mismatch||report?.state==='疑似差异'?'warn':report?.state==='行为相符'?'ok':'';
+    entries.get('five').button.dataset.tone=resume?.enabled?'ok':parseFloat(labels.five)<=10?'warn':'';
+    entries.get('week').button.dataset.tone=parseFloat(labels.week)<=10?'warn':'';
+    const signature=JSON.stringify([space,labels]);
+    if(signature!==strip.dataset.layout){
+      strip.dataset.layout=signature;strip.className='strip';
+      for(const [k,item] of entries){
+        item.value.textContent=labels[k];item.value.hidden=!labels[k];
+        if(k==='speed')item.unit.hidden=false;
+      }
+      if(strip.scrollWidth>space)entries.get('history').value.hidden=true;
+      if(strip.scrollWidth>space)strip.classList.add('compact');
+      if(strip.scrollWidth>space)entries.get('speed').unit.hidden=true;
+      for(const k of ['week','five','speed','total','cache']){
+        if(strip.scrollWidth<=space)break;
+        entries.get(k).value.hidden=true;
+      }
+      if(strip.scrollWidth>space)strip.classList.add('mini');
+    }
+    strip.style.left=Math.floor(right-strip.offsetWidth-5)+'px';
+    strip.style.top=Math.round(cy-14)+'px';
+    position();
+  }
+  strip.onwheel=e=>{if(strip.scrollWidth>strip.offsetWidth){e.preventDefault();strip.scrollLeft+=e.deltaY||e.deltaX}};
+  strip.onscroll=position;
+  const escape=e=>{if(e.key==='Escape'&&selected){e.stopPropagation();dismiss()}};
+  const outside=e=>{if(!e.composedPath().includes(host))dismiss()};
+  const schedule=()=>{if(!frame)frame=requestAnimationFrame(()=>{frame=null;layout()})};
+  const observer=new ResizeObserver(schedule);
+  let observed;
+  document.addEventListener('keydown',escape,true);document.addEventListener('pointerdown',outside,true);
+  window.addEventListener('resize',schedule);
+  const api={
+    version:2,
+    poll(){
+      clearTimeout(watch);watch=setTimeout(()=>api.dispose(),30000);
+      scan();const ask=queued;queued=null;return {id,ask};
+    },
+    update(target,s,h,report,resume){
+      if(scan()!==target)return;
+      data=s?{s,h,report,resume}:null;
+      if(observed!==anchor?.footer){
+        observer.disconnect();observed=anchor?.footer;if(observed)observer.observe(observed);
+      }
+      layout();paint();
+    },
+    inspect(){return {active:!!anchor,visible:!strip.hidden,width:strip.offsetWidth,
+      items:[...entries.keys()],panel:selected,expanded:root.querySelectorAll('.menu:not([hidden])').length}},
+    dispose(){
+      clearTimeout(watch);clearInterval(clock);dismiss();cancelAnimationFrame(frame);observer.disconnect();
+      window.removeEventListener('resize',schedule);
+      document.removeEventListener('keydown',escape,true);document.removeEventListener('pointerdown',outside,true);
+      controller.dispose();host.remove();delete window[key];
+    }
+  };
+  window[key]=api;
+  clock=setInterval(()=>{if(selected)paint()},1000);
+  return api.poll();
+}
