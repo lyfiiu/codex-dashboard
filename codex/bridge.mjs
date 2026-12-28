@@ -73,7 +73,7 @@ async function tick(){
     const alternate=s?.kind==='cloud'&&s.model&&h?.evidence?.model===s.model?
       {model:s.model,provider:'openai',effort:h.evidence.effort}:null;
     const {report,resume:run,activation:plan}=actions.tick(target,state,s,ask,account,alternate);
-    post({revision:stamp,update:[target||null,s||null,h,report,run,plan]});
+    post({revision:stamp,estimateVisible:!!s&&['cloud','remote'].includes(s.kind),update:[target||null,s||null,h,report,run,plan]});
     saveStatus({version:3,kind:s?.kind||'idle',profile:s?.chat?.code,metrics:!!s,activation:!!activation.task,
       lastMinute:Math.floor(Date.now()/60000)});
   }catch{saveStatus({version:3,kind:'unavailable'})}

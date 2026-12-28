@@ -35,18 +35,19 @@ static class Surface {
     static string ModeLabel(A root,Rect win,Rect edit,double d,string title){
         var now=Environment.TickCount64;
         if(modeTitle==title&&now<checkMode)return cachedMode;
+        bool same=modeTitle==title;
         modeTitle=title;checkMode=now+1400;
         using var scope=Cache(T.Text,true).Activate();
         var names=new[]{"Codex","ChatGPT","ChatGPT Work","Work","新聊天","New chat","新线程","New thread",
             "使用 ChatGPT 工作","Work with ChatGPT","询问 ChatGPT","Ask ChatGPT","向 Codex 提问","Ask Codex"};
         var query=new OrCondition(names.Select(n=>(Condition)new PropertyCondition(A.NameProperty,n)).ToArray());
         var hits=root.FindAll(TreeScope.Descendants,query);
-        string found="";
+        string found=same&&cachedMode=="chat-hint"?"chat-hint":"";
         foreach(A el in hits){
             var c=el.Cached;var b=c.BoundingRectangle;
             if(c.IsOffscreen||b.IsEmpty||b.Left<win.Left)continue;
             if(edit.IntersectsWith(b)&&b.Top>=edit.Top-3*d){
-                if(c.Name is "使用 ChatGPT 工作" or "Work with ChatGPT" or "询问 ChatGPT" or "Ask ChatGPT")found="chatgpt";
+                if(c.Name is "使用 ChatGPT 工作" or "Work with ChatGPT" or "询问 ChatGPT" or "Ask ChatGPT")found="chat-hint";
                 if(c.Name is "向 Codex 提问" or "Ask Codex")found="codex";
             }
             if(b.Left>win.Left+92*d||b.Top<win.Top+16*d||b.Top>win.Top+145*d)continue;
@@ -119,7 +120,7 @@ static class Surface {
         }finally{ReleaseDC(IntPtr.Zero,dc);}
         return colors.Count==0?null:colors.GroupBy(x=>x).OrderByDescending(g=>g.Count()).First().Key;
     }
-    public static Slot? Read(IntPtr handle){
+    public static Slot? Read(IntPtr handle,string? visibleTitle){
         var root=A.FromHandle(handle);
         double d=GetDpiForWindow(handle)/96.0;
         var win=root.Current.BoundingRectangle;
@@ -135,8 +136,8 @@ static class Surface {
         if(w<90||h<54)return null;
         int? visible=null,rgb=null;
         long now=Environment.TickCount64;
-        if((identity.Mode is "chatgpt" or "work"||identity.Mode!="codex"&&!gap.Permission||identity.Env is "cloud" or "ssh")&&
-            (identity.Title!=lastTitle||now-lastSample>2400)){
+        // Cloud text estimation is a separate pass, after the first paint.
+        if(visibleTitle==identity.Title&&(identity.Title!=lastTitle||now-lastSample>2400)){
             lastTitle=identity.Title;lastSample=now;
             visible=Visible(root,gap.Edit,win,d,gap.NoticeTop);
         }

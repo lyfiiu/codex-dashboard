@@ -22,6 +22,13 @@ test('ChatGPT with a permission picker remains cloud, even with a colliding Code
   assert.equal(instant.chat.mode,'Instant');assert.equal(instant.kind,'cloud');
   assert.equal(route({mode:'chatgpt',temporary:true}).chat.short,'临时');
 });
+test('the shared ChatGPT placeholder does not override a local Codex thread',()=>{
+  const editor={mode:'chat-hint',permission:true};
+  assert.equal(route(editor,[row]).id,id);
+  assert.equal(route(editor,[row]).chat.code,'local');
+  assert.equal(route(editor).chat.code,'chat');
+  assert.equal(route(editor,[{...row,work:true}]).chat.code,'legacy');
+});
 test('storage, connected tools and Codex project environments classify independently',()=>{
   const work={...row,originator:'codex_work_desktop'};
   assert.equal(route({mode:'work'}).chat.code,'work');

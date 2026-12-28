@@ -89,6 +89,7 @@ sealed class Dock:Form {
     Layout.Identity? identity;
     object? lastLayout;
     int? visibleTokens;
+    string? visibleTitle;
     int? backdrop;
     int? contentBackdrop;
     int theme=0x353637;
@@ -151,8 +152,10 @@ sealed class Dock:Form {
                 using var json=JsonDocument.Parse(line);
                 var o=json.RootElement;
                 if(o.TryGetProperty("html",out var html))web.NavigateToString(html.GetString());
-                else if(ready&&(!o.TryGetProperty("revision",out var r)||r.GetInt64()==revision))
+                else if(ready&&(!o.TryGetProperty("revision",out var r)||r.GetInt64()==revision)){
+                    visibleTitle=o.TryGetProperty("estimateVisible",out var flag)&&flag.GetBoolean()?identity?.Title:null;
                     web.CoreWebView2.PostWebMessageAsJson(line);
+                }
             }
         }catch(Exception e){if(!closing)Fault("worker",e);}
         finally{if(!closing)Close();}
@@ -219,7 +222,7 @@ sealed class Dock:Form {
         reading=true;
         try{
             long t=Environment.TickCount64;
-            var row=await Task.Run(()=>Surface.Read(window));
+            var row=await Task.Run(()=>Surface.Read(window,visibleTitle));
             if(identity!=row?.identity)readMs=(int)(Environment.TickCount64-t);
             if(closing||Surface.IsIconic(window)||!Surface.IsWindowVisible(window))return;
             if(row==null){
@@ -230,7 +233,7 @@ sealed class Dock:Form {
             if(Bounds!=bounds)Bounds=bounds;
             var changed=identity!=row.identity||slot?.model!=row.model||slot?.cloud!=row.cloud||slot?.permission!=row.permission;
             if(changed){
-                revision++;identity=row.identity;visibleTokens=null;Post(new{switching=true});
+                revision++;identity=row.identity;visibleTokens=null;visibleTitle=null;Post(new{switching=true});
             }
             var fresh=row.visible!=null&&row.visible!=visibleTokens;
             visibleTokens=row.visible??visibleTokens;

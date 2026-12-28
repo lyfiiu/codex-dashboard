@@ -43,6 +43,8 @@ static class Layout {
             Has(@"^(?:工作树|Worktree|Git worktree|在工作树中工作)(?:$|[ ·：:])")?"tree":
             Has(@"^(?:(?:工作位置|运行位置|Work in|环境|Environment)[：: ]+)?(?:云端|Cloud|Codex Cloud|Work Cloud|云端环境)$")?"cloud":
             Has(@"^(?:(?:工作位置|运行位置|Work in)[：: ]+)?(?:本机|本地|此电脑|这台电脑|Local|This computer)$")?"local":"";
+        if(env is "tree" or "ssh"||Has(@"^Codex Cloud$"))mode="codex";
+        if(Has(@"^Work Cloud$")&&mode=="")mode="work";
         var connected=Has(@"^(?:已连接(?:到)?(?:这台电脑|此电脑|本机|本地电脑)|正在使用(?:此电脑|本机)|Connected (?:computer|to this computer)|Using this computer)(?:$|[ ·，,：:])");
         var temporary=Has(@"^(?:临时聊天|Temporary chat)(?:$|[ ·，,])");
         return new Identity(title.Length<=300?title:"",mode,env,connected,temporary,

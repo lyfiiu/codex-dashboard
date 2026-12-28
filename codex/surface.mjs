@@ -24,7 +24,10 @@ export function resolveSurface(view,rows=[]){
   const origin=row?.originator;
   const legacy=row?.work||origin==='codex_work_desktop';
   const mode=view.mode, env=view.env;
-  const chatGPT=mode==='chatgpt'||mode==='work';
+  // The unified desktop also puts “Work with ChatGPT” in real Codex
+  // threads. A placeholder is weaker than an explicit app selector.
+  const hint=mode==='chat-hint'&&origin!=='Codex Desktop';
+  const chatGPT=mode==='chatgpt'||mode==='work'||hint;
   const codex=mode==='codex';
   const explicitCloud=env==='cloud'||view.temporary||view.connected;
   const tree=env==='tree'||row?.tree;
@@ -39,7 +42,7 @@ export function resolveSurface(view,rows=[]){
     if(legacy)id=row.id;
   }else if(chatGPT||(!codex&&view.cloud)){
     code=mode==='work'?'work':'chat';
-    why=mode==='work'?'Work 入口':chatGPT?'ChatGPT 入口':'ChatGPT 输入栏';
+    why=mode==='work'?'Work 入口':mode==='chatgpt'?'ChatGPT 入口':'ChatGPT 输入栏';
     if(!matches.length)why+=' · 无本地线程匹配';
     else if(matches.length>1){code='unknown';why='多个同名线程'}
     else why+=' · 无本地 Work 绑定';

@@ -36,7 +36,7 @@ test('rapid local/cloud switches discard an in-flight read and display the last 
   const start=performance.now();
   child.stdin.write(message(1,local)+message(2,cloud));
   const switched=await receive();
-  assert.equal(switched.revision,2);
+  assert.equal(switched.revision,2);assert.equal(switched.estimateVisible,true);
   assert.equal(switched.update[1].chat.code,'chat');
   assert.equal(switched.update[1].model,cloud.model);
   assert.ok(performance.now()-start<1000);
@@ -46,6 +46,7 @@ test('rapid local/cloud switches discard an in-flight read and display the last 
     child.stdin.write(message(i,i%2?local:cloud));
     let current;do{current=await receive()}while(current.revision<i);
     assert.equal(current.update[1].chat.code,i%2?'local':'chat');
+    assert.equal(current.estimateVisible,i%2===0);
     assert.equal(current.update[1].model,i%2?model:cloud.model);
     elapsed.push(performance.now()-before);
   }
