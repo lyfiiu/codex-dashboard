@@ -220,7 +220,7 @@ export function createResume({
     }
     const recent=last && last.id===id && last.turnId===state?.turnId?last:null;
     const blocked=recent && ['queued','handled','unknown'].includes(recent.phase);
-    const hint=active?'已有其他会话开启续跑':eligibleNow?'仅本轮，官方确认额度恢复后发送一次上方内容':'仅支持正在执行或因额度停止的本地订阅会话';
+    const hint=active?'已有其他会话开启续跑':eligibleNow?'':'本轮未运行';
     return {enabled:false,phase:recent?.phase||'off',message:recent?.message||hint,
       resetAt:null,canArm:eligibleNow&&!active&&!blocked};
   }

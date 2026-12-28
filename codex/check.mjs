@@ -1,8 +1,8 @@
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 const read=name=>{try{return JSON.parse(readFileSync(join(process.env.LOCALAPPDATA,'CodexDashboard',name+'.json'),'utf8'))}catch{return {}}};
-const {version,kind,activation,lastMinute}=read('status');
+const {version,kind,profile,activation,lastMinute}=read('status');
 const native=read('native');
 const recent=Number.isFinite(lastMinute)&&Math.abs(Math.floor(Date.now()/60000)-lastMinute)<2;
-console.log(JSON.stringify({version,recent,kind:recent?kind:null,attached:recent&&!!native.attached,
+console.log(JSON.stringify({version,recent,kind:recent?kind:null,profile:recent?profile:null,attached:recent&&!!native.attached,
   items:recent?native.rendered?.items?.length:0,activation:recent?activation:null}));

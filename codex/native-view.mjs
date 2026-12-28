@@ -25,9 +25,11 @@ function attach(){
       new MutationObserver(queue).observe(root,{subtree:true,attributes:true,attributeFilter:['hidden','style']});
       window.chrome.webview.addEventListener('message',({data})=>{
         if(data.dismiss)api.dismiss();
+        if(data.switching){this.id=null;api.poll();api.update(null,null)}
         if(data.layout){
-          const {left,right,cy,dark}=data.layout;
-          this.layout={left:left/d(),right:right/d(),cy:cy/d()};
+          const {left,right,cy,dark,fill}=data.layout;
+          if(/^#[0-9a-f]{6}$/i.test(fill))document.documentElement.style.setProperty('--composer-fill',fill);
+          this.layout={left:left/d(),right:right/d(),cy:cy/d(),menuTop:data.layout.menuTop==null?null:data.layout.menuTop/d()};
           document.documentElement.className=dark?'dark':'light';
           layout();
         }
@@ -47,7 +49,7 @@ export function buildHTML(){
     require('./views.cjs').toString()+','+JSON.stringify(style)+')';
   return `<!doctype html><html><head><meta charset="UTF-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
-    <style>html,body{overflow:hidden;margin:0;background:var(--color-token-bg-primary)}
+    <style>html,body{overflow:hidden;margin:0;background:var(--composer-fill,var(--color-token-bg-primary))}
     html.light{color-scheme:light;--color-token-bg-primary:#fff;--color-token-text-primary:#222;--color-token-text-secondary:#666}
     html.dark{color-scheme:dark;--color-token-bg-primary:#212121;--color-token-text-primary:#efefef;--color-token-text-secondary:#bcbcbc}
     </style></head><body><script>(${attach.toString()})();${install};</script></body></html>`;

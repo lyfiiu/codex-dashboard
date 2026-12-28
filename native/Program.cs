@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -72,12 +73,25 @@ sealed class Dock:Form {
     readonly IntPtr window;
     readonly int desktopPid;
     readonly Process worker=new();
-    readonly System.Windows.Forms.Timer timer=new(){Interval=130};
+    readonly System.Windows.Forms.Timer timer=new(){Interval=45};
     readonly WebView2 web=new(){Dock=DockStyle.Fill};
     readonly string data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CodexDashboard");
     Surface.Slot? slot;
     bool ready,reading,closing,shown,wasFocused;
-    long next;
+    long next,revision;
+    int readMs;
+    int invalidated;
+    delegate void EventCallback(IntPtr hook,uint type,IntPtr handle,int obj,int child,uint thread,uint time);
+    [DllImport("user32")] static extern IntPtr SetWinEventHook(uint from,uint to,IntPtr mod,EventCallback handler,uint pid,uint thread,uint flags);
+    [DllImport("user32")] static extern bool UnhookWinEvent(IntPtr hook);
+    readonly EventCallback onChange;
+    readonly IntPtr changes,rename;
+    Layout.Identity? identity;
+    object? lastLayout;
+    int? visibleTokens;
+    int? backdrop;
+    int? contentBackdrop;
+    int theme=0x353637;
     string? regionKey;
     string? previousStatus;
     protected override bool ShowWithoutActivation=>true;
@@ -86,6 +100,11 @@ sealed class Dock:Form {
     }
     public Dock(string node,string root,string cli,int pid,IntPtr handle){
         window=handle;desktopPid=pid;
+        // Only this host process. Selection/focus and name changes wake the
+        // next frame without installing a keyboard or mouse hook.
+        onChange=(_,_,_,_,_,_,_)=>Interlocked.Exchange(ref invalidated,1);
+        changes=SetWinEventHook(0x8005,0x8006,IntPtr.Zero,onChange,(uint)pid,0,0);
+        rename=SetWinEventHook(0x800C,0x800C,IntPtr.Zero,onChange,(uint)pid,0,0);
         Text="Codex Dashboard";FormBorderStyle=FormBorderStyle.None;
         ShowInTaskbar=false;StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.None;
         Controls.Add(web);
@@ -98,6 +117,8 @@ sealed class Dock:Form {
         Deactivate+=(_,_)=>Post(new{dismiss=true});
         FormClosed+=(_,_)=>{
             closing=true;timer.Stop();timer.Dispose();
+            if(changes!=IntPtr.Zero)UnhookWinEvent(changes);
+            if(rename!=IntPtr.Zero)UnhookWinEvent(rename);
             try{worker.StandardInput.Close();}catch{}worker.Dispose();
         };
     }
@@ -130,7 +151,8 @@ sealed class Dock:Form {
                 using var json=JsonDocument.Parse(line);
                 var o=json.RootElement;
                 if(o.TryGetProperty("html",out var html))web.NavigateToString(html.GetString());
-                else if(ready)web.CoreWebView2.PostWebMessageAsJson(line);
+                else if(ready&&(!o.TryGetProperty("revision",out var r)||r.GetInt64()==revision))
+                    web.CoreWebView2.PostWebMessageAsJson(line);
             }
         }catch(Exception e){if(!closing)Fault("worker",e);}
         finally{if(!closing)Close();}
@@ -147,7 +169,8 @@ sealed class Dock:Form {
             if(m.TryGetProperty("ready",out _)){ready=true;return;}
             if(m.TryGetProperty("rendered",out var rendered)){
                 var status=JsonSerializer.Serialize(new{version=3,visible=Visible,region=shown,
-                    attached=slot!=null,rendered});
+                    attached=slot!=null,inline=slot?.inline,raised=slot?.raised,mode=identity?.Mode,readMs,
+                    background=theme.ToString("X6"),foreground=Active(),rendered});
                 if(status!=previousStatus){
                     File.WriteAllText(Path.Combine(data,"native.json"),status);previousStatus=status;
                 }
@@ -184,27 +207,49 @@ sealed class Dock:Form {
         Surface.GetWindowThreadProcessId(window,out var pid);
         if(pid!=desktopPid||!Surface.IsWindow(window)){Close();return;}
         if(!ready)return;
-        if(!Active()||Surface.IsIconic(window)){
-            if(wasFocused){Post(new{dismiss=true});Hide();wasFocused=false;}
-            return;
+        if(!Surface.IsWindowVisible(window)||Surface.IsIconic(window)){
+            if(Visible){Post(new{dismiss=true});Hide();}
+            wasFocused=false;return;
         }
-        if(shown&&slot!=null&&!Visible&&wasFocused)Show(new ParentWindow(window));
-        if(reading||Environment.TickCount64<next)return;
+        var focused=Active();
+        if(!focused&&wasFocused)Post(new{dismiss=true});
+        wasFocused=focused;
+        if(shown&&slot!=null&&!Visible)Show(new ParentWindow(window));
+        if(reading||Environment.TickCount64<next&&(!focused||Interlocked.Exchange(ref invalidated,0)==0))return;
         reading=true;
         try{
+            long t=Environment.TickCount64;
             var row=await Task.Run(()=>Surface.Read(window));
-            if(closing||!Active())return;
-            wasFocused=true;
+            if(identity!=row?.identity)readMs=(int)(Environment.TickCount64-t);
+            if(closing||Surface.IsIconic(window)||!Surface.IsWindowVisible(window))return;
             if(row==null){
-                if(slot!=null){Hide();slot=null;Send(new{missing=true});Post(new{dismiss=true});}
+                if(slot!=null){Hide();slot=null;identity=null;lastLayout=null;revision++;Send(new{missing=true,revision});Post(new{switching=true});}
                 return;
             }
-            Bounds=new Rectangle(row.x,row.y,row.width,row.height);
+            var bounds=new Rectangle(row.x,row.y,row.width,row.height);
+            if(Bounds!=bounds)Bounds=bounds;
+            var changed=identity!=row.identity||slot?.model!=row.model||slot?.cloud!=row.cloud||slot?.permission!=row.permission;
+            if(changed){
+                revision++;identity=row.identity;visibleTokens=null;Post(new{switching=true});
+            }
+            var fresh=row.visible!=null&&row.visible!=visibleTokens;
+            visibleTokens=row.visible??visibleTokens;
             slot=row;
-            Post(new{layout=new{row.left,row.right,row.cy,row.dark}});
-            Send(new{surface=new{row.title,row.model,row.local,row.cloud,row.visible}});
+            if(row.raised)contentBackdrop=row.rgb??contentBackdrop;
+            else backdrop=row.rgb??backdrop;
+            theme=(row.raised?contentBackdrop:backdrop)??(row.raised?0x171819:0x353637);
+            var bg=Color.FromArgb(255,theme>>16,(theme>>8)&255,theme&255);
+            if(BackColor!=bg){BackColor=bg;web.DefaultBackgroundColor=bg;}
+            bool dark=bg.R+bg.G+bg.B<384;
+            var layout=new{row.left,row.right,row.cy,dark,fill="#"+theme.ToString("X6"),row.raised,row.menuTop};
+            if(!layout.Equals(lastLayout)){Post(new{layout});lastLayout=layout;}
+            if(changed||fresh){
+                var a=row.identity;
+                Send(new{revision,surface=new{title=a.Title,mode=a.Mode,env=a.Env,connected=a.Connected,temporary=a.Temporary,
+                    instant=a.Instant,thinking=a.Thinking,row.model,row.permission,row.cloud,visible=visibleTokens}});
+            }
             if(shown&&!Visible)Show(new ParentWindow(window));
-        }catch(Exception e){if(!closing){Hide();Fault("layout",e);}}
-        finally{reading=false;next=Environment.TickCount64+680;}
+        }catch(Exception e){if(!closing)Fault("layout",e);}
+        finally{reading=false;next=Environment.TickCount64+(wasFocused?110:950);}
     }
 }

@@ -4,6 +4,7 @@ import { probe } from './probe.mjs';
 import {resumeText} from './resume.mjs';
 import {scope} from './activation.mjs';
 
+const reportKey=(tag,s)=>tag&&s?.provider&&s.model?scope(tag,[s.provider,s.model]):null;
 function confirm(kind,model,provider,content=''){
   // Confirm paid work and unattended actions outside the renderer. Only use
   // model/provider values from the selected rollout; scripts are never interpolated.
@@ -12,9 +13,9 @@ function confirm(kind,model,provider,content=''){
     $message=if($env:PULSE_ACTION -eq 'arm'){
       '仅限本轮因 5h 额度耗尽失败并确认恢复后，自动向原会话发送一次以下内容。将消耗额度并沿用原任务权限。'+[Environment]::NewLine+[Environment]::NewLine+$env:PULSE_BODY
     }elseif($env:PULSE_ACTION -eq 'activate'){
-      "下次 5h 重置并核实额度后，自动用 $env:PULSE_MODEL 进行一次独立指纹采样以尝试启动下一轮计时？会消耗额度。预约跨重启保留一次，可在 5h 面板取消。"
+      "开启长期自动激活？每次 5h 重置并确认额度恢复后，用 $env:PULSE_MODEL 自动采样一次。每次消耗额度，跨重启生效，直到你在 5h 面板关闭。"
     }else{
-      "通过本机 Codex CLI 对 $env:PULSE_MODEL（$env:PULSE_PROVIDER）发起一次临时数字采样？会消耗额度。结果只代表这次调用。"
+      "通过本机 Codex CLI 对 $env:PULSE_MODEL（$env:PULSE_PROVIDER）发起一次临时数字采样？会消耗额度。"
     }
     $answer=[System.Windows.Forms.MessageBox]::Show($message,'Codex Dashboard','YesNo','Question','Button2','DefaultDesktopOnly')
     if($answer -ne 'Yes'){exit 3}`;
@@ -45,8 +46,12 @@ export class Actions {
       const result=await this.sample(s,this.cli);
       const done={...result,model:s.model,provider:s.provider,effort:s.effort,auto,
         at:new Date().toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})};
-      put(done);this.latest.set(s.scope,done);
-      if(s.scope)try{this.store?.put('report-'+s.scope,done)}catch{}
+      put(done);
+      const route=reportKey(s.scope,s);
+      if(route){
+        this.latest.set(route,done);
+        try{this.store?.put('report-'+route,done)}catch{}
+      }
     }catch(e){put({state:String(e.message).slice(0,100)});if(auto)throw e}
     finally{this.busy=false}
   }
@@ -74,7 +79,7 @@ export class Actions {
     const tag=scope(state?.owner,state?.user);
     const key=this.key=s?[tag||id,s.provider,s.model,s.effort].join('|'):null;
     if(s)s={...s,scope:tag};
-    const plan=alternate?{...alternate,scope:tag}:s;
+    const plan=alternate?{...alternate,scope:tag}:s?.kind&&s.kind!=='local'?null:s;
     const turn=this.turn=s?[id,state.turnId].join('|'):null;
     if(!s){this.grant=null;this.controller.tick({});return {}}
     const valid=ask?.id===id && ask.model===s.model && ask.provider===s.provider &&
@@ -106,10 +111,14 @@ export class Actions {
       if(this.notice?.turn===turn)resume={...resume,message:this.notice.message};
       if(this.pending||this.busy)resume={...resume,canArm:false,message:this.pending?'请在系统窗口确认开启':'请等待模型检测结束'};
     }
-    if(tag&&!this.latest.has(tag))this.latest.set(tag,this.store?.get('report-'+tag));
+    const route=reportKey(tag,s);
+    if(route&&!this.latest.has(route)){
+      const old=this.store?.get('report-'+route)??this.store?.get('report-'+tag);
+      this.latest.set(route,old?.model===s.model&&old.provider===s.provider?old:null);
+    }
     let report=this.records.get(key);
-    if(!report?.busy&&this.latest.has(tag)&&this.latest.get(tag)&&(!report||report.model))report=this.latest.get(tag);
-    if(report?.model)report={...report,other:report.model!==s.model||report.provider!==s.provider||s.kind==='cloud'};
+    if(route&&this.latest.get(route)&&(!report||report.model))report=this.latest.get(route);
+    if(report?.model&&(report.model!==s.model||report.provider!==s.provider))report=undefined;
     if((this.busy&&!report?.busy)||this.pending)report={state:'其他操作进行中，请稍候',busy:true};
     const activation=this.activation?.status(plan,account);
     if(activation&&!free())activation.busy=true;

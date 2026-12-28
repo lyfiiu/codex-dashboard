@@ -11,7 +11,7 @@ import {History} from '../history.mjs';
 const owner='account',user='u1',key=scope(owner,user);
 const id='019a1000-1111-7111-8111-aaaaaaaaaaaa';
 const other='019a1000-1111-7111-8111-bbbbbbbbbbbb';
-const local={model:'test-a',provider:'openai',effort:'high',turnId:id,scope:key,kind:'local'};
+const local={model:'gpt-6-sol',provider:'openai',effort:'high',turnId:id,scope:key,kind:'local'};
 const state={owner,user,provider:'openai',turnId:id};
 const now=1800000000000;
 function setup(){
@@ -31,7 +31,7 @@ test('one opt-in survives restart, fires only after verified reset and cannot do
   assert.equal(a.arm(local,quota),true);
   await tick(a);assert.deepEqual(sent,[]);
   const b=start();advance(11000);await Promise.all([tick(a),tick(b)]);
-  assert.deepEqual(sent,['test-a']);assert.equal(start().task,null);
+  assert.deepEqual(sent,[local.model]);assert.equal(start().task.repeat,true);assert.equal(start().task.end,null);
   advance(60000);await tick(b);assert.equal(sent.length,1);
 });
 test('no scheduled charge on cancellation, account changes, unknown reset or weekly limit',async()=>{
@@ -54,7 +54,37 @@ test('cancelling during verification prevents delayed tests and a failed sample 
   const b=start();recovered.windows[0].end=now+16000;
   b.arm(local,recovered);advance(6000);recovered.at=now+17000;recovered.windows[0].end=null;
   await b.tick(()=>true,async()=>{throw Error('ambiguous')});
-  assert.match(b.message,/不重试/);assert.equal(start().task,null);
+  assert.match(b.message,/不重试/);assert.equal(start().task.end,null);
+});
+test('persistent activation follows real window timestamps across several restarts and stops on demand',async()=>{
+  const {a,quota,tick,advance,sent,recovered,start}=setup();
+  a.arm(local,quota);advance(11000);await tick(a);
+  const again=start();
+  assert.equal(again.status(local,quota).enabled,true);
+  advance(100000);await tick(again);assert.equal(sent.length,1);
+  const end=now+18011000;
+  again.observe({...recovered,key:'other',windows:[{minutes:300,end}]});
+  assert.equal(again.task.end,null);
+  again.observe({...recovered,windows:[{minutes:300,end:quota.windows[0].end+20000}]});
+  assert.equal(again.task.end,null);
+  again.observe({...recovered,windows:[{minutes:300,end}]});
+  assert.equal(again.task.end,end);
+  advance(17901000);recovered.at=end+1000;recovered.windows[0].end=end+18000000;
+  await tick(start());assert.equal(sent.length,2);
+  const third=start();assert.equal(third.task.end,end+18000000);
+  third.stop();advance(18000000);await tick(start());assert.equal(sent.length,2);
+});
+test('a legacy single-use grant is never silently converted to a subscription',async()=>{
+  const {start,quota,advance,store,tick,sent}=setup();
+  store.put('activation',{scope:key,provider:'openai',model:local.model,end:quota.windows[0].end});
+  const old=start();assert.equal(old.status(local,quota).legacy,true);
+  advance(11000);await tick(old);assert.equal(sent.length,1);assert.equal(start().task,null);
+});
+test('a long idle period skips missed activations and keeps the next verified reset',async()=>{
+  const {a,quota,advance,recovered,tick,sent,start}=setup();
+  a.arm(local,quota);advance(45000000);
+  recovered.at=now+45000000;recovered.windows[0].end=now+61000000;
+  await tick(a);assert.equal(sent.length,0);assert.equal(start().task.end,now+61000000);
 });
 test('official quota capture uses only read methods and enforces all reported windows',async()=>{
   const api={'account/read':{account:{type:'chatgpt'},userId:user,workspaceRouting:{chatgptAccountId:owner}},
@@ -63,15 +93,21 @@ test('official quota capture uses only read methods and enforces all reported wi
   const out=await readQuota('fake',async(_,fn)=>fn(async method=>api[method]));
   assert.equal(out.key,key);assert.equal(out.available,false);assert.equal(out.windows[0].end,null);
 });
-test('one account shares results between threads and cloud, another account does not',async()=>{
+test('only identical account, provider and model share a fingerprint across efforts, threads and restarts',async()=>{
   const {store}=setup();const ctl={tick:()=>({})};
-  const start=()=>new Actions('test',ctl,async()=>true,async()=>({state:'模拟结果',top:'test-a'}),{store});
+  const start=()=>new Actions('test',ctl,async()=>true,async()=>({state:'模拟结果',top:local.model}),{store});
   const a=start();
   a.tick(id,state,local,{...local,id,what:'probe'});await next();
   assert.equal(a.tick(other,state,local).report.top,local.model);
   const cloud=remoteSnapshot({model:'gpt-6-sol',visible:42},'cloud',{owner,user});
   const report=start().tick('cloud-x',cloud.state,cloud.s).report;
-  assert.ok(report.other);assert.equal(report.top,local.model);
+  assert.equal(report.top,local.model);
+  assert.equal(start().tick('cloud-y',cloud.state,{...cloud.s,model:'gpt-6-astra'}).report,undefined);
+  assert.equal(a.tick(other,state,{...local,provider:'proxy'}).report,undefined);
+  assert.equal(a.tick(other,state,{...local,model:null}).report,undefined);
+  assert.equal(a.tick(other,state,{...local,effort:'low'}).report.top,local.model);
+  store.put('report-'+key,{model:'wrong',provider:'openai',state:'legacy'});
+  assert.equal(start().tick(other,state,{...local,model:'another'}).report,undefined);
   assert.equal(a.tick(other,{...state,user:'u2'},local).report,undefined);
 });
 test('an edited message goes into the native confirmation and the bound turn without shell expansion',async()=>{
@@ -89,10 +125,10 @@ test('an edited message goes into the native confirmation and the bound turn wit
 test('UI surface resolution never guesses the local chat by recency or a duplicate name',()=>{
   const view={local:true,title:'demo',model:'gpt-6-sol'},rows=[{id,name:'demo'}];
   assert.equal(resolveSurface(view,rows).id,id);
-  assert.equal(resolveSurface(view,[...rows,{id:other,name:'demo'}]).kind,'unlinked');
+  assert.equal(resolveSurface(view,[...rows,{id:other,name:'demo'}]).kind,'unknown');
   assert.equal(resolveSurface({...view,local:false,cloud:true},rows).kind,'cloud');
-  assert.equal(resolveSurface({...view,local:false},[]).kind,'cloud');
-  assert.equal(resolveSurface(view,[]).kind,'unlinked');
+  assert.equal(resolveSurface({...view,local:false},[]).kind,'unknown');
+  assert.equal(resolveSurface(view,[]).kind,'unknown');
 });
 test('style baselines exclude commentary, tiny outputs and unrelated models and retain no text',()=>{
   const make=(s,i,phase='final_answer')=>sampleStyle({type:'message',phase,role:'assistant',

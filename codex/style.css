@@ -77,6 +77,19 @@ button:disabled{cursor:default;opacity:.6}
 .facts{flex:1;min-width:0}
 .chips{gap:5px;flex-wrap:wrap;padding-bottom:2px}
 .badge{background:var(--hover);border-radius:6px;padding:3px 7px;font-size:11.5px;font-weight:500}
+.projection{margin:9px 0 11px}
+.projection svg{display:block}
+.guide{border-top:1px solid var(--line);margin-top:12px;padding-top:10px;font-size:11.5px}
+.guide summary{font-size:12px;cursor:pointer;font-weight:550}
+.route,.reuse{display:grid;align-items:center;gap:5px;margin-top:6px;line-height:1.45;color:var(--sub)}
+.route{grid-template-columns:90px 1fr;padding:3px 4px;border-radius:6px}
+.route.active{color:var(--teal);background:color-mix(in srgb,var(--teal) 9%,transparent)}
+.route b,.reuse b{font-weight:550}
+.reuse{grid-template-columns:55px minmax(38px,1fr) 68px 34px;font-size:11px}
+.reuse .rail{margin:0;height:5px}
+.reuse span:nth-child(3),.reuse b{text-align:right}
+.reuse b{color:var(--ink)}
+.projection .axis{margin-top:2px;gap:5px;flex-wrap:wrap;letter-spacing:-.1px}
 .action{display:block;background:var(--ink);color:var(--surf);width:100%;border-radius:9px;font-size:12.5px;
   line-height:20px;padding:7px 10px;font-weight:550;margin-top:12px}
 .action:hover{opacity:.86}

@@ -49,48 +49,82 @@ export class Activation {
     this.task=store.get('activation');this.message='';
   }
   canArm(info,a){
-    const end=five(a)?.end,t=this.now();
+    const w=five(a),t=this.now();
     return !!(a?.key&&info?.scope===a.key&&!info.reading&&info.model&&info.provider==='openai'&&
-      end>t&&end<=t+fiveHours+120000&&t-a.at<180000);
+      w&&a.at<=t&&t-a.at<180000&&(w.end===null||w.end>t&&w.end<=t+fiveHours+120000));
+  }
+  persist(task){
+    this.store.put('activation',task);this.task=task;
   }
   arm(info,a){
     if(this.task||this.running||!this.canArm(info,a))return false;
-    const task={scope:a.key,end:five(a).end,model:info.model,effort:info.effort,provider:'openai'};
-    this.store.put('activation',task);this.task=task;this.message='';this.next=0;
+    this.persist({repeat:true,scope:a.key,end:five(a).end,model:info.model,effort:info.effort,provider:'openai'});
+    this.message='';this.next=0;
     return true;
   }
-  stop(message='已关闭激活'){
-    this.store.put('activation',null);this.task=null;this.message=message;
+  stop(message=''){
+    this.persist(null);this.message=message;
   }
   status(info,a){
     const task=this.task;
-    return {enabled:!!task,canArm:this.canArm(info,a)&&!this.running,end:task?.end,
-      model:task?.model||(this.canArm(info,a)?info.model:null),busy:!!this.running,message:this.message||(task?'到点核实账号与额度后自动测试一次':'仅下次重置，需保持应用运行')};
+    return {enabled:!!task,legacy:!!task&&!task.repeat,canArm:this.canArm(info,a)&&!this.running,
+      end:task?.end,model:task?.model||(this.canArm(info,a)?info.model:null),busy:!!this.running,
+      message:task&&a?.key&&task.scope!==a.key?'等待原账号':this.message};
+  }
+  // An idle account can have no reset time. Only an official future timestamp
+  // arms the next cycle. Never manufacture one by adding five hours locally.
+  nextEnd(task,a){
+    const end=five(a)?.end;
+    return Number.isSafeInteger(end)&&end>this.now()&&end-this.now()<=fiveHours+120000&&
+      (!task.lastEnd||end-task.lastEnd>fiveHours-120000)?end:null;
+  }
+  observe(a){
+    const task=this.task;
+    if(!task?.repeat||task.end!==null||a?.key!==task.scope||this.checking)return;
+    const end=this.nextEnd(task,a);
+    if(end){this.persist({...task,end});this.next=0;this.message=''}
+  }
+  advance(task,a){
+    // Version 3.0 only requested permission for one sample.
+    if(task.repeat!==true){this.stop();return}
+    const following={...task,lastEnd:task.end,end:null};
+    following.end=this.nextEnd(following,a);
+    this.persist(following);
   }
   async tick(free,perform){
     const task=this.task,t=this.now();
-    if(!task||this.checking||this.running||t<task.end||t<this.next||!free())return;
+    if(!task||this.checking||this.running||t<this.next||!free())return;
+    if(task.repeat===true&&task.end===null){this.message||='等待新周期';return}
+    if(t<task.end)return;
     this.checking=true;this.next=t+60000;
     try{
-      if(!/^[a-f0-9]{64}$/.test(task.scope)||task.provider!=='openai'||!Number.isSafeInteger(task.end)||
-        t-task.end>=fiveHours)return this.stop('预约已过期，本次未执行');
-      this.message='正在核对账号和额度';
+      if(!/^[a-f0-9]{64}$/.test(task.scope)||task.provider!=='openai'||!Number.isSafeInteger(task.end))
+        return this.stop('配置异常');
+      this.message='核对额度中';
       const a=await this.read();
       if(this.task!==task||!free())return;
-      if(!a?.key||a.key!==task.scope)return this.stop('账号或工作区变化，已取消');
+      if(!a?.key||a.key!==task.scope){
+        if(!task.repeat)return this.stop('账号已切换');
+        this.message='等待原账号';return;
+      }
+      if(t-task.end>=fiveHours){
+        this.advance(task,a);this.message='已跳过过期周期';return;
+      }
       const w=five(a);
       const recovered=w&&Number.isFinite(w.used)&&w.used>=0&&w.used<100&&
         (w.end>this.now()||w.used===0&&w.end===null);
-      if(!a.available||!recovered||a.at<task.end){
-        this.message='等待官方确认额度可用';return;
+      if(!a.available||!recovered||!Number.isFinite(a.at)||a.at<task.end){
+        this.message='等待额度恢复';return;
       }
-      // Take a durable lock before attempting a paid call. Never retry an ambiguous failure.
-      if(!this.store.claim('activate-'+task.scope+'-'+task.end))return this.stop('本次重置已处理');
-      this.stop('已开始一次激活采样');this.running=true;
-      try{await perform(task);this.message='已完成一次激活采样，详见指纹面板'}
-      catch{this.message='激活采样失败，本次不重试，详见指纹面板'}
+      // Save both the claim and the advanced cursor before any paid request.
+      const claimed=this.store.claim('activate-'+task.scope+'-'+task.end);
+      this.advance(task,a);
+      if(!claimed){this.message='本周期已处理';return}
+      this.message='激活中';this.running=true;
+      try{await perform(task);this.message='上次采样成功'}
+      catch{this.message='采样失败，本轮不重试'}
       finally{this.running=false}
-    }catch{if(this.task===task)this.message='暂时无法核验，稍后再试'}
+    }catch{if(this.task===task)this.message='稍后重试'}
     finally{this.checking=false}
   }
 }

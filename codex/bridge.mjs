@@ -13,11 +13,19 @@ const post=value=>process.stdout.write(JSON.stringify(value)+'\n');
 const cli=process.argv[2],dir=join(process.env.LOCALAPPDATA,'CodexDashboard');
 const history=new History(),find=identify(),resume=createResume({cli});
 const store=diskState(dir);
-let account,refreshing,refreshAt=0,view,reader,busy=false,queued,closed=false,lastStatus;
+let account,refreshing,refreshAt=0,view,busy=false,queued,closed=false,lastStatus;
+let revision=0,again=false;
+const readers=new Map();
+function readerFor(id){
+  const reader=readers.get(id)||new Reader(id);
+  readers.delete(id);readers.set(id,reader);
+  if(readers.size>5)readers.delete(readers.keys().next().value);
+  return reader;
+}
 async function refresh(){
   if(refreshing)return refreshing;
   refreshing=readQuota(cli).then(result=>{
-    account=result;history.observeAccount(account);
+    account=result;history.observeAccount(account);activation.observe(account);
     const reset=account.windows.find(x=>x.minutes===300)?.end;
     refreshAt=Math.min(Date.now()+120000,reset>Date.now()?reset+3000:Infinity);
     return account;
@@ -35,7 +43,9 @@ function saveStatus(obj){
   try{writeFileSync(file+'.tmp',value);renameSync(file+'.tmp',file);lastStatus=value}catch{}
 }
 async function tick(){
-  if(busy||closed)return;
+  if(closed)return;
+  if(busy){again=true;return}
+  const stamp=revision;
   busy=true;
   try{
     if(autoRunning&&!activation.running)refreshAt=0;
@@ -44,25 +54,30 @@ async function tick(){
     const ui=view,ask=queued;queued=null;
     let state,s,target;
     if(ui){
-      const {kind,id}=find(ui);target=id;
+      const {kind,id,chat}=find(ui);target=id;
       if(kind==='local'){
-        if(reader?.id!==id)reader=new Reader(id);
-        s=await reader.read().catch(()=>null);state=reader.state;
+        const reader=readerFor(id);
+        s=await reader.read(()=>closed||stamp!==revision).catch(()=>null);state=reader.state;
+        if(s?.reading)again=true;
+        if(s&&ui.model&&s.model!==ui.model&&!s.running){
+          // Picker changed between turns. Keep the totals, clear the last route.
+          s={...s,model:ui.model,requested:ui.model,fp:null,reported:null,mismatch:false,awaitingRecord:true,effort:null};
+          state={...state,requested:ui.model,reported:null};
+        }
       }
-      if(!s)({s,state}=remoteSnapshot(ui,kind==='local'?'unknown':kind,account));
+      if(!s)({s,state}=remoteSnapshot(ui,kind==='local'?'unlinked':kind,account));
+      s.chat=chat;
     }
-    if(closed)return;
+    if(closed||stamp!==revision)return;
     const h=s?history.snapshot(target,state):null;
-    // Cloud pages cannot be probed directly. Offer the last observed local
-    // subscription route as an explicitly named activation target instead.
-    const alternate=s?.kind==='cloud'&&h?.latest?.model?
-      {model:h.latest.model,provider:'openai',effort:h.latest.effort}:null;
+    const alternate=s?.kind==='cloud'&&s.model&&h?.evidence?.model===s.model?
+      {model:s.model,provider:'openai',effort:h.evidence.effort}:null;
     const {report,resume:run,activation:plan}=actions.tick(target,state,s,ask,account,alternate);
-    post({update:[target||null,s||null,h,report,run,plan]});
-    saveStatus({version:3,kind:s?.kind||'idle',metrics:!!s,activation:!!activation.task,
+    post({revision:stamp,update:[target||null,s||null,h,report,run,plan]});
+    saveStatus({version:3,kind:s?.kind||'idle',profile:s?.chat?.code,metrics:!!s,activation:!!activation.task,
       lastMinute:Math.floor(Date.now()/60000)});
   }catch{saveStatus({version:3,kind:'unavailable'})}
-  finally{busy=false}
+  finally{busy=false;if(again&&!closed){again=false;setImmediate(tick)}}
 }
 post({html:buildHTML()});
 const input=createInterface({input:process.stdin});
@@ -71,11 +86,13 @@ input.on('line',line=>{
   if(line.length>12000)return;
   try{
     const m=JSON.parse(line);
-    if(m.missing){view=null;queued=null;void tick()}
-    if(m.surface){const prior=view;view=m.surface;
-      if(!prior||prior.title!==view.title||prior.model!==view.model||prior.local!==view.local)void tick()}
+    if(m.missing||m.surface){
+      const next=m.revision??revision+1;
+      if(next!==revision)queued=null;
+      revision=next;view=m.surface||null;void tick();
+    }
     if(m.ask&&view){queued=m.ask;void tick()}
   }catch{}
 });
-input.on('close',()=>{closed=true;clearInterval(loop);resume.dispose();process.exit(0)});
+input.on('close',()=>{closed=true;clearInterval(loop);find.close();resume.dispose();process.exit(0)});
 process.stdout.on('error',()=>process.exit(0));

@@ -1,3 +1,4 @@
+import {cacheMeta} from './retention.mjs';
 import { open, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -23,7 +24,9 @@ export function consume(s, event) {
   const p=event.payload;
   if(!p)return;
   const time=Date.parse(event.timestamp);
+  const compactions=s.compactions;
   observeContext(s,event,time);
+  if(s.compactions!==compactions)s.cacheLast=null;
   if(event.type==='session_meta'){
     s.owner=p.creator_account_id;s.user=p.creator_user_id;
     s.provider=typeof p.model_provider==='string'&&/^[\p{L}\p{N}_.:-]{1,90}$/u.test(p.model_provider)?p.model_provider:null;
@@ -31,6 +34,7 @@ export function consume(s, event) {
   }
   if(event.type==='turn_context'){
     s.turnId=p.turn_id||s.turnId;
+    if(s.requested!==p.model)s.cacheLast=null;
     s.requested=modelName(p.model);
     s.effort=modelName(p.effort);
   }
@@ -70,9 +74,11 @@ export function consume(s, event) {
   if(!total||!last)return;
   if(record&&(!s.total||total.total>=s.total.total)) {
     s.reported=modelName(p.model)??s.reported;
+    s.cacheLast={model:s.reported,at:time,...cacheMeta(p,time)};
     s.fp=modelName(p.system_fingerprint??p.metadata?.system_fingerprint??p.usage_metadata?.metadata?.system_fingerprint);
     s.lastTurnRecord=p.turn_id||s.turnId;
   }
+  if(!record&&total.total>(s.total?.total||0))s.cacheLast={model:s.requested,at:time,...cacheMeta(p,time)};
   // Both record kinds are cumulative snapshots. An event may arrive after a newer record.
   if(s.total&&total.total<=s.total.total)return;
   const seconds=(time-(s.first??Math.max(s.started||0,s.at||0)))/1000;
@@ -127,7 +133,7 @@ export async function locate(id, home=process.env.CODEX_HOME||join(homedir(),'.c
 export class Reader {
   constructor(id,home){this.id=id;this.home=home;this.reset()}
   reset(){this.state={};this.offset=0;this.pending=Buffer.alloc(0);this.skip=false}
-  async read(){
+  async read(cancel=()=>false){
     this.file??=await locate(this.id,this.home);
     if(!this.file)return;
     const {size}=await stat(this.file);
@@ -136,7 +142,7 @@ export class Reader {
     const fd=await open(this.file,'r');
     const until=Math.min(size,this.offset+16*1024*1024);
     try{
-      while(this.offset<until){
+      while(this.offset<until&&!cancel()){
         const data=Buffer.alloc(Math.min(1024*1024,until-this.offset));
         const {bytesRead}=await fd.read(data,0,data.length,this.offset);
         if(!bytesRead)break;

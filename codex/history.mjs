@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import {cacheMeta,observeCache,estimateRetention} from './retention.mjs';
 import {sampleStyle,styleChange} from './passive.mjs';
 import * as zlib from 'node:zlib';
 
@@ -160,7 +161,10 @@ function processRow(index,event,custom,now){
     }
     return;
   }
+  if(event.type==='compacted'||event.type==='event_msg'&&(p.type==='context_compacted'||
+     p.type==='item_completed'&&/^context_?compaction$/i.test(p.item?.type)))index.cacheLast=null;
   if(event.type==='turn_context'){
+    if(index.model!==p.model)index.cacheLast=null;
     index.model=validName(p.model)?p.model:null;
     index.effort=validName(p.effort)?p.effort:null;
     return;
@@ -181,6 +185,13 @@ function processRow(index,event,custom,now){
     if(total&&total.total>index.prev.total)index.prev=total;
     return;
   }
+  if(total&&(!index.fork||record&&p.thread_id===index.id)){
+    const model=record&&validName(p.model)?p.model:index.model;
+    if(record&&total.total===index.cacheTotal&&index.cacheLast){
+      if(index.cacheLast.model!==model)index.cacheLast=null;
+      else Object.assign(index.cacheLast,cacheMeta(p,at));
+    }else if(record||!index.lastSignal)observeCache(index,p,last,at,model,total.total);
+  }
   if(record && validName(p.model) && total?.total>(index.lastSignal||0)){
     index.lastSignal=total.total;
     const model=index.model||p.model;
@@ -189,7 +200,7 @@ function processRow(index,event,custom,now){
     if(index.model===p.model)info.matched++;
     else if(index.model)info.mismatches++;
     const fp=p.system_fingerprint??p.metadata?.system_fingerprint??p.usage_metadata?.metadata?.system_fingerprint;
-    if(validName(fp)){
+    if(validName(fp)&&p.model===model){
       if(info.fp&&info.fp!==fp)info.changes++;
       info.fp=fp;info.fpAt=at;
     }
@@ -235,7 +246,7 @@ async function readEvents(file,index,custom,now,compressed){
         if(!overflow){
           const line=tail.length?Buffer.concat([tail,part]):part;
           const prefix=line.toString('utf8',0,Math.min(line.length,384));
-          if(/"(session_meta|turn_context|token_usage_record|token_count)"/.test(prefix)||prefix.includes('"response_item"')&&prefix.includes('"assistant"')){
+          if(/"(session_meta|turn_context|token_usage_record|token_count|compacted|context_compacted)"/.test(prefix)||prefix.includes('"item_completed"')&&/context_?compaction/i.test(prefix)||prefix.includes('"response_item"')&&prefix.includes('"assistant"')){
             let event;
             try{event=JSON.parse(line.toString())}catch{}
             if(event)processRow(index,event,custom,now);
@@ -283,10 +294,11 @@ async function indexFile(file,prior,custom,now){
   if(existing&&size===prior.size&&mtimeMs===prior.mtimeMs)return prior;
   if(compressed&&typeof zlib.createZstdDecompress!=='function')throw Error('Missing zstd support');
   const append=existing&&!compressed&&size>prior.size;
-  const index={...aggregate(),path,id,size,mtimeMs,ino,samples:new Map(),signals:new Map(),styles:[],offset:0,prev:zero()};
+  const index={...aggregate(),path,id,size,mtimeMs,ino,samples:new Map(),signals:new Map(),cacheBins:new Map(),styles:[],offset:0,prev:zero()};
   if(append){
     merge(index,prior);
-    Object.assign(index,{offset:prior.offset,prev:prior.prev,model:prior.model,owner:prior.owner,fork:prior.fork,effort:prior.effort,provider:prior.provider,user:prior.user,signals:structuredClone(prior.signals),lastSignal:prior.lastSignal,styles:prior.styles.slice()});
+    Object.assign(index,{offset:prior.offset,prev:prior.prev,model:prior.model,owner:prior.owner,fork:prior.fork,effort:prior.effort,provider:prior.provider,user:prior.user,signals:structuredClone(prior.signals),lastSignal:prior.lastSignal,styles:prior.styles.slice(),
+      cacheBins:structuredClone(prior.cacheBins),cacheTotal:prior.cacheTotal,cacheLast:prior.cacheLast});
     for(const [k,value] of prior.samples)if(value.at>now-DAY)index.samples.set(k,value);
   }
   if(size)await readEvents(path,index,custom,now,compressed);
@@ -321,6 +333,8 @@ export function forecast(window,observations,now=Date.now()){
   }
   const data=points.slice(start);
   result.samples=data.length;
+  const stride=Math.max(1,Math.ceil(data.length/30));
+  result.recent=data.filter((_,i)=>i%stride===0||i===data.length-1).map(x=>[x.at,100-x.used]);
   if(data.length<3||at-data[0].at<(wide?15:2)*MIN)return status('采样中');
   if(steps<2)return status('变化不足');
   let sx=0,sy=0,sxy=0,sxx=0;
@@ -333,7 +347,10 @@ export function forecast(window,observations,now=Date.now()){
   result.perHour=speed;
   const estimate=at+(100-used)*HOUR/speed;
   if(estimate<=now)return status('等待最新读数');
-  if(estimate>=end)return status('预计重置前够用');
+  if(estimate>=end){
+    result.leftAtReset=Math.max(0,100-used-(end-at)*speed/HOUR);
+    return status('预计重置前够用');
+  }
   return {...result,eta:Math.round(estimate),reason:'按近期用量估算'};
 }
 
@@ -395,10 +412,10 @@ export class History {
     const owner=state.owner||entry?.owner, user=state.user||entry?.user;
     const provider=state.provider||entry?.provider;
     const selected=state.requested||model;
-    const key=JSON.stringify([id,owner,user,provider,selected,totals?.total,state?.at,model,state?.limitAt,state?.limits,
+    const key=JSON.stringify([id,owner,user,provider,selected,totals?.total,state?.at,model,state?.cacheLast,state?.limitAt,state?.limits,
       Math.floor(now/30_000),day(now),this.lastScan]);
     if(this.cache?.key===key)return this.cache.value;
-    const signals=new Map(),styles=[];
+    const signals=new Map(),styles=[],cacheSources=[];
     const all=aggregate(), current=aggregate();
     let sessions=0;
     const observations=[...this.accountSamples.get(JSON.stringify([owner,user]))?.samples.values()||[]];
@@ -408,9 +425,12 @@ export class History {
       if(item===entry||owner&&item.owner===owner&&(!user||!item.user||item.user===user)){
         for(const value of item.samples.values())if(value.at>=now-DAY)observations.push(value);
         if(item.samples.size)contributing.set(item.id,item.samples);
-        if(item.provider!==provider)continue;
-        styles.push(...item.styles);
+        if(item.provider!==provider||item!==entry&&(!user||user!==item.user||!provider))continue;
+        cacheSources.push(item);
+        if(!selected)continue;
+        styles.push(...item.styles.filter(x=>x.model===selected));
         for(const [name,x] of item.signals){
+          if(name!==selected)continue;
           const agg=signals.get(name)||{model:name,threads:0,calls:0,matched:0,mismatches:0,changes:0,at:0};
           agg.threads++;agg.calls+=x.calls;agg.matched+=x.matched;agg.mismatches+=x.mismatches;agg.changes+=x.changes;
           if(x.at>agg.at)Object.assign(agg,{at:x.at,reported:x.reported,effort:x.effort});
@@ -448,10 +468,10 @@ export class History {
         p=>p.at>=since && p.minutes===w.minutes && Math.abs(p.end-w.end)<2*MIN)).length;
       return item;
     });
-    const latest=[...signals.values()].sort((a,b)=>b.at-a.at)[0];
-    const evidence=selected?signals.get(selected):latest;
+    const evidence=selected?signals.get(selected):undefined;
     const value={
-      evidence,latest,style:styleChange(styles,selected||latest?.model),loading:!this.lastScan,skipped:this.skipped,sessions,current:current.sum,
+      retention:estimateRetention(cacheSources,selected,entry?.cacheLast,state.cacheLast),
+      evidence,style:selected?styleChange(styles,selected):null,loading:!this.lastScan,skipped:this.skipped,sessions,current:current.sum,
       all:all.sum,today:all.days.get(day(now))??zero(),week,days,
       models:sorted(all.models),currentModels:sorted(current.models),
       rates:ratesFor(model,state?.last?.input,this.custom),pricesInvalid:this.pricesInvalid,windows

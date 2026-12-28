@@ -1,6 +1,6 @@
 // Construct only text nodes from dynamic data, never markup from a conversation.
 module.exports=function makeDashboardViews(doc){
-  const names={kind:'聊天类型',speed:'输出速度',total:'会话用量',cache:'缓存命中率',history:'历史用量',fp:'模型指纹',five:'5 小时额度',week:'每周额度',context:'上下文窗口'};
+  const names={kind:'聊天种类',speed:'输出速度',total:'会话用量',cache:'缓存命中率',history:'历史用量',fp:'模型指纹',five:'5 小时额度',week:'每周额度',context:'上下文窗口'};
   const path={
     kind:'M4 5h16v11H9l-5 4z',
     speed:'M2 17a10 10 0 1 1 20 0M12 14l5-6M11 15a1 1 0 1 0 2 0a1 1 0 1 0-2 0',
@@ -104,26 +104,115 @@ module.exports=function makeDashboardViews(doc){
     const local=s?.limits?.find(x=>x.minutes===minutes);
     return hWin&&(!local||hWin.at>=s.limitAt||hWin.end===local.end)?hWin:local;
   };
+  function outlook(p,w){
+    const now=Date.now(), hit=finite(w.eta)&&w.eta>now&&w.eta<w.end;
+    if(!hit&&!finite(w.leftAtReset))return false;
+    const samples=(w.recent||[]).filter(([x,y])=>finite(x)&&finite(y)&&x<=now);
+    const at=w.at||now,prior=samples.length>1&&samples[0][0]<at;
+    const from=prior?samples[0][0]:at;
+    const point=prior?Math.max(51,Math.min(111,292*(at-from)/(w.end-from))):4;
+    const x=ms=>ms<=at&&prior?4+(point-4)*(ms-from)/(at-from):
+      point+(292-point)*(ms-at)/Math.max(1,w.end-at);
+    const y=pct=>63-Math.min(100,Math.max(0,pct))*0.55;
+    const endX=hit?x(w.eta):292,endY=hit?63:y(w.leftAtReset),startY=y(100-w.used);
+    const dest=hit?'耗尽 '+stamp(w.eta):'重置时剩余 '+Math.round(w.leftAtReset)+'%';
+    const plot=make(p,'div','projection');
+    const graph=vector(plot,'svg',{viewBox:'0 0 296 70',width:'100%',role:'img','aria-label':'预计'+dest});
+    const tint=hit?'gold':'teal';
+    const path=(d,attrs)=>vector(graph,'path',{d,fill:'none','stroke-linecap':'round','stroke-linejoin':'round',...attrs});
+    for(const top of [8,35.5,63])path('M4 '+top+' H292',{stroke:color('line'),'stroke-width':1});
+    if(hit)vector(graph,'rect',{x:endX,y:8,width:Math.max(0,292-endX),height:55,fill:color('red'),opacity:.1,rx:3});
+    if(prior){
+      const trace=samples.map(([ms,v],i)=>(i?'L':'M')+x(ms)+' '+y(v)).join(' ');
+      path(trace+' L'+point+' 63 H4 Z',{fill:color('teal'),opacity:.12});
+      path(trace,{stroke:color('teal'),'stroke-width':2});
+      path('M'+point+' 7 V63',{stroke:color('hint'),'stroke-dasharray':'2 4'});
+    }
+    path('M'+point+' '+startY+' L'+endX+' '+endY+' V63 H'+point+'Z',{fill:color(tint),opacity:.09});
+    path('M'+point+' '+startY+' L'+endX+' '+endY,{stroke:color(tint),'stroke-width':2.1,'stroke-dasharray':'5 4'});
+    if(hit)path('M'+endX+' 9 V63',{stroke:color('red'),'stroke-dasharray':'2 3'});
+    for(const [cx,cy,c] of [[point,startY,'teal'],[endX,endY,hit?'red':'teal']])
+      vector(graph,'circle',{cx,cy,r:3.7,fill:color(c),stroke:color('paper'),'stroke-width':1.5});
+    const axis=make(plot,'div','axis');
+    make(axis,'span','',prior?'实测 → 预测':'当前 '+Math.round(100-w.used)+'%');
+    make(axis,'span',hit?'warn':'ok',hit?'预计耗尽 '+stamp(w.eta).slice(-5):dest);
+    make(axis,'span','','重置 '+stamp(w.end).slice(-5));
+    return true;
+  }
+  function chatInfo(p,s,type,remote){
+    const info=s.chat||{};
+    big(p,type,info.mode||'');
+    row(p,'会话位置',info.history||(remote?'待识别':'本机线程'),'blue');
+    row(p,'任务环境',info.run||(remote?'待识别':'当前项目目录'),'teal');
+    if(info.permission&&s.kind==='cloud'&&info.code!=='linked')row(p,'电脑连接','仅显示权限菜单');
+    row(p,'识别依据',info.why||(remote?'当前窗口':'本机线程匹配'));
+    row(p,'模型选择',s.model||info.mode);
+    row(p,'统计来源',remote?'当前窗口与账号额度':'本机会话记录');
+    if(remote)row(p,'可见文字估算',finite(s.visible)?'≈ '+count(s.visible)+' Token':'—');
+    else row(p,'本轮状态',s.running?'执行中':'等待输入');
+    const details=make(p,'details','guide');
+    make(details,'summary','','8 种常见场景与判断方式');
+    const items=[
+      ['chat','ChatGPT 云端','普通聊天与新版任务共用一个入口'],
+      ['work','Work 云端','独立 Work 入口，云端运行与同步'],
+      ['linked','云端 + 电脑','连接标记，可用获准的本机工具'],
+      ['legacy','Work 本地','本地 Work 绑定，历史留在电脑'],
+      ['local','Codex Local','此电脑，在项目目录工作'],
+      ['tree','Worktree','此电脑，在独立工作树修改'],
+      ['cloud','Codex Cloud','Cloud 环境，独立云端任务'],
+      ['ssh','Codex SSH','SSH 主机，远程目录执行']
+    ];
+    for(const [code,label,text] of items){
+      const item=make(details,'div','route'+(info.code===code?' active':''));
+      make(item,'b','',label);make(item,'span','',text);
+    }
+    note(details,'Instant 和 Thinking 表示推理方式。临时聊天单独标记。');
+  }
+  function retention(p,r){
+    const span=ms=>ms>=3600000?(ms/3600000).toFixed(1)+' 小时':ms>=60000?Math.round(ms/60000)+' 分钟':Math.round(ms/1000)+' 秒';
+    section(p,'缓存保留',r?.expires?'服务端时间':'同模型历史估算');
+    if(r?.expires)row(p,'缓存到期',stamp(r.expires,true)+(r.expires<=Date.now()?' · 已过期':''));
+    if(r?.policy)row(p,'保留策略',r.policy);
+    if(!r?.n){
+      if(!r?.expires)note(p,'等待同模型连续调用');
+      return;
+    }
+    if(!r.expires){
+      if(r.typical){
+        row(p,'预计可复用','约 '+span(r.typical),'teal');
+        if(r.at)row(p,'预计复用至',stamp(r.at+r.typical));
+      }else if(r.until)row(p,'预计复用间隔','短于 '+span(r.until));
+      else row(p,'预计复用间隔','样本积累中');
+    }
+    if(r.longest)row(p,'最长观测命中',span(r.longest));
+    section(p,'按调用间隔看复用率',r.threads+' 个会话 · '+count(r.n)+' 组');
+    for(const b of r.bins){
+      const item=make(p,'div','reuse');
+      make(item,'span','',b.label);
+      rail(item,b.hits/b.n,b.hits/b.n>=.5?'teal':'gold');
+      make(item,'span','',b.hits+'/'+b.n);
+      make(item,'b','',Math.round(100*b.hits/b.n)+'%');
+    }
+    note(p,'复用按命中上次输入的一半以上统计');
+  }
   function render(key,p,data,action){
-    const {s,h,report,resume,activation}=data;
+    const {s,h,resume,activation}=data;
+    const report=!data.report?.model||data.report.model===s.model&&(!data.report.provider||data.report.provider===s.provider)?data.report:null;
     const t=s.totals||{}, l=s.last||{};
     if(s.reading)note(p,'正在读取当前会话…');
-    if(s.partial)note(p,'部分记录无法读取，以下为可用数据。','warn');
+    if(s.partial)note(p,'部分记录缺失','warn');
     const remote=s.kind!=='local'&&!!s.kind;
-    const type=s.kind==='cloud'?'云端聊天':s.kind==='unlinked'?'本地 · 未关联':remote?'待识别会话':'本地 Codex';
+    const type=s.chat?.label||(s.kind==='cloud'?'ChatGPT 云端':remote?'待识别会话':'Codex Local');
     if(key==='kind'){
-      big(p,type,'');
-      row(p,'模型选择',s.model);
-      row(p,'统计来源',remote?'当前窗口与账号额度':'本机会话记录');
-      if(remote){
-        row(p,'可见文字估算',finite(s.visible)?'≈ '+count(s.visible)+' Token':'—');
-        note(p,'仅估算聊天区域可见文字，可能包含界面文本。云端未提供的缓存、上下文和费用留空。');
-      }else row(p,'本轮调用状态',s.running?'执行中':'等待输入');
-      note(p,'5h 和每周额度汇总同一订阅下的对话。历史 Token 统计仅覆盖本地记录。');
+      chatInfo(p,s,type,remote);
     }else if(remote&&['speed','context','cache','total'].includes(key)){
-      big(p,finite(s.visible)?'≈ '+short(s.visible):'—','可见文字 · Token');
-      row(p,'当前类型',type);row(p,'模型选择',s.model);
-      note(p,'未获得本地调用明细。仅估算当前可见文字，无法推算实际用量、缓存命中或上下文占比。');
+      if(key==='cache'){
+        row(p,'会话命中率','未返回用量');row(p,'当前模型',s.model||s.chat?.mode);
+        retention(p,h?.retention);
+      }else{
+        big(p,finite(s.visible)?'≈ '+short(s.visible):'—','可见文字 · Token');
+        row(p,'当前类型',type);row(p,'模型选择',s.model||s.chat?.mode);
+      }
     }else if(key==='speed'){
       big(p,finite(s.rate)?s.rate.toFixed(1):'—','Token / 秒');
       series(p,s.trend,'speed','blue',' t/s');
@@ -132,7 +221,6 @@ module.exports=function makeDashboardViews(doc){
       row(p,'近期平均',rates.length?(rates.reduce((a,b)=>a+b,0)/rates.length).toFixed(1)+' t/s':'—');
       row(p,'最近完成轮首字延迟',finite(s.ttft)?(s.ttft/1000).toFixed(2)+' 秒':'—');
       row(p,'上次调用输出',count(l.output)+' Token');
-      note(p,s.generated?'按本地生成事件的时间差估算。':'按相邻记录估算，可能包含工具执行和等待时间。');
     } else if(key==='total'){
       big(p,count(t.total),'Token');
       segments(p,[[finite(t.cached)?'未缓存输入':'全部输入',t.input-(t.cached??0),'blue'],['缓存输入',t.cached,'teal'],['输出',t.output,'purple']]);
@@ -140,12 +228,11 @@ module.exports=function makeDashboardViews(doc){
       row(p,'本轮消耗',count(s.turn));
       row(p,'最近调用',count(l.total));
       row(p,'API 等价费用',h?.loading&&!h?.current?.total?'计算中…':money(h?.current?.usd));
-      if(h?.current?.unpriced)note(p,short(h.current.unpriced)+' Token 缺少适用费率，未计入。');
+      if(h?.current?.unpriced)note(p,short(h.current.unpriced)+' Token 未定价');
       if(h?.rates){
         const r=h.rates;
-        note(p,r.source+(r.extended?' · 长上下文':'')+' · 每百万 Token（美元） · 输入 '+r.input+' / 缓存 '+r.cached+' / 输出 '+r.output+'。');
+        row(p,'每百万 Token','入 $'+r.input+' · 缓 $'+r.cached+' · 出 $'+r.output);
       }
-      note(p,'按 API 费率估算，不代表订阅实际扣款。');
     } else if(key==='cache'){
       big(p,pct(t.cache),'会话累计');
       rail(p,t.cache,'teal');
@@ -153,7 +240,7 @@ module.exports=function makeDashboardViews(doc){
       row(p,'全部输入',count(t.input));
       row(p,'最近调用命中',pct(l.cache));
       series(p,s.trend,'cache','teal','');
-      note(p,'命中率按缓存读取量占总输入量的比例计算。');
+      retention(p,h?.retention);
     } else if(key==='context'){
       const top=make(p,'div','inline'),dial=make(top,'div','dial');
       ring(dial,s.fraction,true);
@@ -171,8 +258,7 @@ module.exports=function makeDashboardViews(doc){
         row(p,'上次压缩',stamp(s.compactedAt,true));
         row(p,'压缩前 → 下次调用',count(s.before)+' → '+count(s.after));
         if(s.before>s.after&&finite(s.after))row(p,'净减少',count(s.before-s.after)+' Token');
-      }else note(p,'本地记录中尚无压缩事件。');
-      note(p,'总量取最近一次调用。各类占比按本地可见内容长度估算，隐藏指令、图片等计入未分类或存在偏差。');
+      }
     } else if(key==='history'){
       if(!h||h.loading&&!h.all?.total){note(p,'正在汇总本地会话…');return}
       big(p,short(h.all?.total),'Token · '+count(h.sessions)+' 个本地会话');
@@ -199,15 +285,15 @@ module.exports=function makeDashboardViews(doc){
       }
       if(h.skipped||h.all?.unpriced||h.pricesInvalid)note(p,[
         h.skipped?'跳过 '+h.skipped+' 份记录':'',h.all?.unpriced?short(h.all.unpriced)+' Token 未定价':'',h.pricesInvalid?'自定义费率无效':''].filter(Boolean).join(' · '),'warn');
-      note(p,h.loading?'正在同步本机记录…':'仅统计本地记录。API 换算金额仅供参考。');
+      if(h.loading)note(p,'同步中…');
     } else if(key==='fp'){
       const mismatch=s.mismatch;
       make(p,'span','badge '+(mismatch?'warn':''),remote?'缺少当前调用记录':s.awaitingRecord?'等待本轮返回记录':mismatch?'型号记录不一致':s.requested&&s.reported?'请求与记录型号一致':'缺少型号记录');
       row(p,remote?'模型选择':'请求模型',s.requested);row(p,'记录模型',s.awaitingRecord?'—':s.reported);
       row(p,'提供方 / 推理',(s.provider||'—')+' / '+(s.effort||'默认'));
       row(p,'服务端指纹',s.awaitingRecord?'—':s.fp||'未提供');
-      const ev=h?.evidence||h?.latest;
-      section(p,'被动核对','随对话更新 · 无额外请求');
+      const ev=s.model&&h?.evidence?.model===s.model?h.evidence:null;
+      section(p,'被动核对','实时');
       if(ev){
         row(p,ev.model,ev.threads+' 个会话 · '+count(ev.calls)+' 次');
         const checked=ev.matched+ev.mismatches;
@@ -217,31 +303,26 @@ module.exports=function makeDashboardViews(doc){
         }
         if(ev.fp){row(p,'最近服务端指纹',ev.fp);row(p,'指纹变化线索',count(ev.changes))}
         row(p,'记录更新',stamp(ev.at,true));
-        if(remote||ev.model!==s.model)note(p,'以上为其他本地对话的记录。');
-      }else note(p,'等待同账号的本地调用记录。');
-      if(h?.style){
+      }else note(p,'等待首条记录');
+      if(h?.style?.model&&h.style.model===s.model){
         const v=h.style;
         row(p,'最近完整回复风格',finite(v.rank)?v.changed?'偏离较大':'未见明显偏离':'基线积累中');
         if(finite(v.rank))rail(p,v.rank,v.changed?'gold':'blue');
-        note(p,finite(v.rank)?'与 '+v.n+' 条同型号、相近语言的历史回复相比，风格距离处于第 '+Math.round(v.rank*100)+' 百分位。内容与格式会影响结果，不能据此判定换模。':'已有 '+v.n+' 条参考回复，至少需 10 条。仅统计标点和排版特征。');
+        row(p,'风格距离',finite(v.rank)?'P'+Math.round(v.rank*100)+' · '+v.n+' 条参考':v.n+' / 10 条');
       }
-      note(p,'服务端缺失指纹时只能核对记录中的型号。型号相同无法证明实际模型身份。');
-      section(p,'共享行为采样',report?.at||'可选');
+      section(p,'同模型行为采样',report?.at||'可选');
       if(report){
         if(report.model)row(p,report.auto?'5h 激活采样':'最近采样',report.model+' · '+(report.effort||'默认'));
-        if(report.other)note(p,'其他会话的采样，仅供参考。');
         note(p,report.state,report.state==='行为相符'?'ok':report.busy?'':'warn');
         const list=report.candidates|| (report.top?[{model:report.top,weight:report.weight}]:[]);
         for(const c of list.slice(0,3)){
           row(p,c.model,c.weight+'%');rail(p,c.weight/100,c.model===s.model?'teal':'blue');
         }
-        if(report.reason)note(p,report.reason);
       }
-      if(remote){note(p,'此处仅共享本地测试结果，不对当前聊天发送探针。');return}
+      if(remote)return
       const button=make(p,'button','action',report?.busy?'检测中…':report?.top?'重新检测':'检测模型指纹');
       button.disabled=!!report?.busy||!s.model||!s.provider||s.reading;
       button.onclick=e=>{if(e.isTrusted&&!button.disabled){button.disabled=true;action('probe')}};
-      note(p,!s.model||!s.provider?'需要本地模型及提供方记录，请先完成一次调用。':'确认后通过 CLI 单独采样一次，会消耗额度。库内权重只反映本次行为相似度，无法证明模型身份。');
     } else {
       const minutes=key==='five'?300:10080;
       const w=getWindow(s,h,minutes);
@@ -251,23 +332,23 @@ module.exports=function makeDashboardViews(doc){
       rail(p,remain/100,!valid?'hint':remain<=10?'red':remain<=25?'gold':'teal');
       row(p,'本地重置时间',stamp(w?.end,true));
       if(w?.end)row(p,'距重置',duration(w.end)).dataset.until=w.end;
-      row(p,'采样时间',stamp(w?.at||s.limitAt));
-      section(p,'跨对话消耗预测',w?.samples?w.samples+' 个样本':'');
-      if(w?.threads!=null)row(p,'同账号汇总',w.threads+' 个会话 · 账号额度');
-      if(valid&&finite(w.perHour))row(p,'近期速度',w.perHour.toFixed(2)+' 百分点/小时');
+      section(p,'消耗预测',w?.threads!=null?w.threads+' 个会话 · '+(w.samples||0)+' 个样本':'');
+      const plotted=valid&&outlook(p,w);
+      if(valid&&finite(w.perHour))row(p,'消耗速率',w.perHour.toFixed(2)+'% / 小时');
       if(valid&&w.eta&&w.eta<w.end&&w.eta>Date.now()){
         row(p,'预计耗尽',stamp(w.eta));
-        row(p,'预计还能用',duration(w.eta)).dataset.until=w.eta;
-      }else note(p,valid?(w.reason||'样本不足，暂无法估算。'):'请等待新的额度记录。');
+        row(p,'还能使用',duration(w.eta)).dataset.until=w.eta;
+      }else if(!plotted)note(p,valid?(w.reason||'采样中'):'等待刷新');
       if(key==='five'){
-        section(p,'5h 倒计时激活',activation?.end?stamp(activation.end):'一次');
+        section(p,'自动激活',activation?.legacy?'单次预约':activation?.enabled?'长期开启':'');
         const start=make(p,'button','toggle activate');
         start.setAttribute('role','switch');start.setAttribute('aria-checked',activation?.enabled?'true':'false');
-        make(start,'span','','重置后自动测试一次指纹');make(start,'i','switch');
-        start.disabled=!!activation?.busy||(!activation?.enabled&&!activation?.canArm);
+        make(start,'span','',activation?.legacy?'下次重置后采样':'每次 5h 重置后检测指纹');make(start,'i','switch');
+        start.disabled=!activation?.enabled&&(!!activation?.busy||!activation?.canArm);
         start.onclick=e=>{if(e.isTrusted&&!start.disabled){start.disabled=true;action(activation?.enabled?'deactivate':'activate')}};
-        if(activation?.model)row(p,'本地采样模型',activation.model);
-        note(p,(activation?.enabled||activation?.canArm||activation?.busy||activation?.message?.includes('采样')?activation.message:'需要可核验的本地订阅模型和下次重置时间')+'。会消耗额度，计时以服务端为准。');
+        if(activation?.enabled&&activation.model)row(p,'采样模型',activation.model);
+        if(activation?.enabled&&activation.end)row(p,'下次激活',stamp(activation.end));
+        if(activation?.message)note(p,activation.message);
         if(remote)return;
         section(p,'本轮任务续跑');
         const draft=make(p,'textarea','draft');
@@ -282,7 +363,7 @@ module.exports=function makeDashboardViews(doc){
         make(button,'span','','本轮耗尽后自动继续一次');make(button,'i','switch');
         button.disabled=!resume?.enabled&&!resume?.canArm;
         button.onclick=e=>{if(e.isTrusted&&!button.disabled){button.disabled=true;action(resume?.enabled?'cancel':'arm',draft.value)}};
-        note(p,(resume?.message||'仅在任务运行时或因限额中断后可开启')+'。需保持桌面端与看板运行。');
+        if(resume?.message&&(resume.enabled||!resume.canArm||resume.phase!=='off'))note(p,resume.message);
       }
     }
   }
