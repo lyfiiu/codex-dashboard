@@ -25,6 +25,7 @@ export function consume(s, event) {
   const time=Date.parse(event.timestamp);
   observeContext(s,event,time);
   if(event.type==='session_meta'){
+    s.owner=p.creator_account_id;s.user=p.creator_user_id;
     s.provider=typeof p.model_provider==='string'&&/^[\p{L}\p{N}_.:-]{1,90}$/u.test(p.model_provider)?p.model_provider:null;
     s.capacity=tokenCount(p.context_window)??s.capacity;
   }
@@ -37,7 +38,7 @@ export function consume(s, event) {
     if(p.type==='task_started'){
       s.capacity=tokenCount(p.model_context_window)??s.capacity;
       s.started=time;s.startTotal=s.total?.total??0;s.first=null;s.running=true;
-      s.turnId=p.turn_id;s.errorCode=null;s.errorAt=null;s.turn=0;
+      s.turnId=p.turn_id;s.lastTurnRecord=null;s.errorCode=null;s.errorAt=null;s.turn=0;
     }
     if(p.type==='error'||p.error||p.type==='turn_error'){
       const reason=p.codex_error_info??p.error?.codex_error_info??p.error?.code??p.code;
@@ -69,7 +70,8 @@ export function consume(s, event) {
   if(!total||!last)return;
   if(record&&(!s.total||total.total>=s.total.total)) {
     s.reported=modelName(p.model)??s.reported;
-    s.fp=modelName(p.system_fingerprint);
+    s.fp=modelName(p.system_fingerprint??p.metadata?.system_fingerprint??p.usage_metadata?.metadata?.system_fingerprint);
+    s.lastTurnRecord=p.turn_id||s.turnId;
   }
   // Both record kinds are cumulative snapshots. An event may arrive after a newer record.
   if(s.total&&total.total<=s.total.total)return;
@@ -96,7 +98,7 @@ export function display(s,now=Date.now()){
   });
   const model=s.requested||s.reported;
   const speed=s.tps?rate(s.tps)+' t/s':'— t/s';
-  return {model, requested:s.requested, provider:s.provider, turnId:s.turnId, speed,
+  return {model, kind:s.kind||'local',running:!!s.running, requested:s.requested, provider:s.provider, turnId:s.turnId, speed,
     reported:s.reported,effort:s.effort,fp:s.fp,
     calls:s.calls||0,turn:s.turn,totals:t,last:l,ttft:s.ttft,generated:s.generation,rate:s.tps,at:s.at,
     capacity:s.capacity,parts:s.composition,trend:s.trend||[],limits:s.limits||[],limitAt:s.limitAt,
@@ -104,7 +106,8 @@ export function display(s,now=Date.now()){
     reading:!!s.reading,partial:!!s.partial,
     total:compact(t?.total), cache:percent(t?.cache), context:percent(fraction), fraction,
     quota:windows.map(w=>w.short).join('  '),
-    mismatch:!!(s.requested&&s.reported&&s.requested!==s.reported)};
+    awaitingRecord:!!(s.turnId&&s.lastTurnRecord!==s.turnId),
+    mismatch:!!((!s.turnId||s.lastTurnRecord===s.turnId)&&s.requested&&s.reported&&s.requested!==s.reported)};
 }
 
 export async function locate(id, home=process.env.CODEX_HOME||join(homedir(),'.codex')) {

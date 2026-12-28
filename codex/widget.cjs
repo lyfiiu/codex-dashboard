@@ -1,5 +1,6 @@
 // Each metric owns its button, popup and keyboard controls. All CSS remains in Shadow DOM.
 module.exports=function installDashboard(createTheme,createViews,css){
+  const dock=window.codexDock;
   const key='__codexAntigrativePulse';
   window[key]?.dispose();
   const host=document.createElement('div');
@@ -14,6 +15,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
   strip.setAttribute('role','toolbar');strip.setAttribute('aria-label','Codex 用量');
   strip.hidden=true;
   const entries=new Map();
+  let draft,draftTurn;
   let anchor,id=null,data=null,selected=null,pin=false,queued=null,clock,watch,hover,leave,frame;
   const open=()=>entries.get(selected);
   function dismiss(){
@@ -34,20 +36,23 @@ module.exports=function installDashboard(createTheme,createViews,css){
     clearTimeout(leave);clearTimeout(hover);
     if(!pin)leave=setTimeout(dismiss,240);
   }
-  function send(what){
+  function send(what,text){
+    if(what==='focus'){pin=true;clearTimeout(leave);return}
+    if(what==='draft'){draft=text;data.draft=text;return}
     if(!data?.s||!id||queued)return;
     pin=true;
     open().rev=null;
-    queued={what,id,turnId:data.s.turnId,model:data.s.model,provider:data.s.provider,effort:data.s.effort};
+    queued={what,text,id,turnId:data.s.turnId,model:data.s.model,provider:data.s.provider,effort:data.s.effort};
+    if(dock){dock.send(queued);queued=null}
   }
   function paint(){
     const view=open();if(!view||!data)return;
-    const {s,h,report,resume}=data;
-    const filter=selected==='fp'?[s.requested,s.reported,s.fp,s.provider,s.effort,s.reading,report]:
-      selected==='five'||selected==='week'?[s.limits,s.limitAt,h?.windows,resume, Math.floor(Date.now()/60000)]:
-      selected==='history'?[h]:[s.at,s.total,s.ttft,s.context,s.turn,s.partial,s.reading,s.compactions,h?.current?.usd];
+    const {s,h,report,resume,activation}=data;
+    const filter=selected==='kind'?[s.kind,s.model,s.visible,s.running]:selected==='fp'?[s.requested,s.reported,s.fp,s.provider,s.effort,s.reading,report,h?.style,h?.evidence,h?.latest,s.awaitingRecord]:
+      selected==='five'||selected==='week'?[s.limits,s.limitAt,h?.windows,resume,activation, Math.floor(Date.now()/60000)]:
+      selected==='history'?[h]:[s.visible,s.at,s.total,s.ttft,s.context,s.turn,s.partial,s.reading,s.compactions,h?.current?.usd];
     const rev=JSON.stringify(filter);
-    if(!queued && rev!==view.rev){
+    if(!queued && rev!==view.rev&&!(root.activeElement?.matches('textarea')&&!resume?.enabled)){
       const before=view.panel.scrollTop;
       const focused=view.body.contains(root.activeElement);
       view.body.replaceChildren();render(selected,view.body,data,send);view.rev=rev;
@@ -62,7 +67,8 @@ module.exports=function installDashboard(createTheme,createViews,css){
     button.setAttribute('aria-label',label);button.setAttribute('aria-expanded','false');
     button.setAttribute('aria-controls','panel-'+name);
     const glyph=make(button,'span');
-    if(name==='five'||name==='week')make(glyph,'b','',name==='five'?'5h':'7d');
+    if(name==='kind')glyph.hidden=true;
+    else if(name==='five'||name==='week')make(glyph,'b','',name==='five'?'5h':'7d');
     else if(name!=='context')icon(glyph,name);
     const value=make(button,'span','number');
     const unit=make(button,'span','small',name==='speed'?'t/s':'');
@@ -97,6 +103,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
     };
   }
   function detect(){
+    if(dock)return dock.id?{current:dock.id}:null;
     for(const editor of document.querySelectorAll('.ProseMirror[contenteditable=true]')){
       if(!editor.offsetWidth||!editor.offsetHeight||editor.closest('[inert],[aria-hidden="true"]'))continue;
       const footer=editor.closest('[class*="ComposerLayoutFooter-"]')||editor.closest('form');
@@ -116,7 +123,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
   function scan(){
     anchor=detect();
     if((anchor?.current??null)!==id){
-      id=anchor?.current??null;data=null;queued=null;strip.hidden=true;dismiss();
+      id=anchor?.current??null;data=null;draft=undefined;queued=null;strip.hidden=true;dismiss();
       for(const view of entries.values())view.rev=null;
     }
     return id;
@@ -130,7 +137,8 @@ module.exports=function installDashboard(createTheme,createViews,css){
     view.panel.style.bottom=(innerHeight-b.top+6)+'px';
     view.panel.style.maxHeight=Math.max(90,b.top-18)+'px';
   }
-  function layout(){
+  function getGap(){
+    if(dock)return dock.layout;
     if(!anchor?.footer.isConnected||!anchor.editor.offsetWidth||!data?.s){strip.hidden=true;dismiss();return}
     const box=anchor.footer.getBoundingClientRect(), edit=anchor.editor.getBoundingClientRect();
     const controls=[...anchor.footer.querySelectorAll('button,[role=button]')].map(el=>el.getBoundingClientRect())
@@ -139,7 +147,12 @@ module.exports=function installDashboard(createTheme,createViews,css){
     const cy=Math.max(...controls.map(r=>r.top+r.height/2));
     const row=controls.filter(r=>r.top<=cy&&r.bottom>=cy).sort((a,b)=>a.left-b.left);
     const gaps=row.map((r,i)=>[i?row[i-1].right:box.left+5,r.left]).sort((a,b)=>(b[1]-b[0])-(a[1]-a[0]));
-    const [left,right]=gaps[0],space=Math.floor(right-left-10);
+    const [left,right]=gaps[0];return {left,right,cy};
+  }
+  function layout(){
+    const bounds=getGap();
+    if(!bounds||!data?.s){strip.hidden=true;dismiss();return}
+    const {left,right,cy}=bounds,space=Math.floor(right-left-10);
     if(space<25||cy>innerHeight||cy<0){strip.hidden=true;dismiss();return}
     strip.hidden=false;
     strip.style.maxWidth=space+'px';
@@ -148,14 +161,15 @@ module.exports=function installDashboard(createTheme,createViews,css){
       const w=getWindow(s,h,mins);
       return w&&w.end>Date.now()&&Number.isFinite(w.used)?Math.max(0,Math.round(100-w.used))+'%':'—';
     };
-    const labels={speed:Number.isFinite(s.rate)?s.rate.toFixed(1):'—',total:s.total,cache:s.cache,
-      history:Number.isFinite(h?.current?.usd)?money(h.current.usd):'',fp:'',five:limit(300),week:limit(10080),context:''};
+    const labels={kind:s.kind==='cloud'?'云端':s.kind==='unknown'?'待识别':'本地',speed:Number.isFinite(s.rate)?s.rate.toFixed(1):'—',total:s.total,cache:s.cache,
+      history:s.kind==='local'&&Number.isFinite(h?.current?.usd)?money(h.current.usd):'',fp:'',five:limit(300),week:limit(10080),context:''};
+    if(s.kind&&s.kind!=='local')labels.total=s.visible?'≈'+Math.round(s.visible):'—';
     const ctx=entries.get('context');
     if(!ctx.glyph.childNodes.length||ctx.fraction!==s.fraction){
       ctx.glyph.replaceChildren();ring(ctx.glyph,s.fraction);ctx.fraction=s.fraction;
     }
     ctx.button.setAttribute('aria-label','上下文窗口 '+s.context);
-    entries.get('fp').button.dataset.tone=s.mismatch||report?.state==='疑似差异'?'warn':report?.state==='行为相符'?'ok':'';
+    entries.get('fp').button.dataset.tone=s.mismatch||!report?.other&&report?.state==='疑似差异'?'warn':!report?.other&&report?.state==='行为相符'?'ok':s.fp?'ok':'';
     entries.get('five').button.dataset.tone=resume?.enabled?'ok':parseFloat(labels.five)<=10?'warn':'';
     entries.get('week').button.dataset.tone=parseFloat(labels.week)<=10?'warn':'';
     const signature=JSON.stringify([space,labels]);
@@ -188,14 +202,15 @@ module.exports=function installDashboard(createTheme,createViews,css){
   document.addEventListener('keydown',escape,true);document.addEventListener('pointerdown',outside,true);
   window.addEventListener('resize',schedule);
   const api={
-    version:2,
+    version:3,dismiss,
     poll(){
       clearTimeout(watch);watch=setTimeout(()=>api.dispose(),30000);
       scan();const ask=queued;queued=null;return {id,ask};
     },
-    update(target,s,h,report,resume){
+    update(target,s,h,report,resume,activation){
       if(scan()!==target)return;
-      data=s?{s,h,report,resume}:null;
+      if(draftTurn!==s?.turnId){draftTurn=s?.turnId;for(const v of entries.values())v.rev=null}
+      data=s?{s,h,report,resume,activation,draft}:null;
       if(observed!==anchor?.footer){
         observer.disconnect();observed=anchor?.footer;if(observed)observer.observe(observed);
       }
@@ -211,6 +226,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
     }
   };
   window[key]=api;
+  if(dock)dock.setup(api,strip,root,layout);
   clock=setInterval(()=>{if(selected)paint()},1000);
   return api.poll();
 }

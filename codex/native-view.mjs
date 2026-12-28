@@ -1,0 +1,54 @@
+import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
+const require=createRequire(import.meta.url);
+
+// This WebView only renders our own local HTML. It never loads a desktop page.
+function attach(){
+  const post=message=>window.chrome.webview.postMessage(message);
+  window.codexDock={
+    send:ask=>post({ask}),
+    setup(api,strip,root,layout){
+      let last='',frame;
+      const d=()=>window.devicePixelRatio;
+      function clip(){
+        frame=null;
+        const regions=[strip,root.querySelector('.menu:not([hidden])')].filter(el=>el&&!el.hidden).map(el=>{
+          const b=el.getBoundingClientRect();
+          return [b.left,b.top,b.width,b.height,el===strip?7:16].map(n=>Math.round(n*d()));
+        });
+        const key=JSON.stringify(regions);
+        if(key!==last){post({regions});last=key}
+      }
+      function queue(){if(!frame)frame=requestAnimationFrame(clip)}
+      const resize=new ResizeObserver(queue);
+      for(const el of root.querySelectorAll('.strip,.menu'))resize.observe(el);
+      new MutationObserver(queue).observe(root,{subtree:true,attributes:true,attributeFilter:['hidden','style']});
+      window.chrome.webview.addEventListener('message',({data})=>{
+        if(data.dismiss)api.dismiss();
+        if(data.layout){
+          const {left,right,cy,dark}=data.layout;
+          this.layout={left:left/d(),right:right/d(),cy:cy/d()};
+          document.documentElement.className=dark?'dark':'light';
+          layout();
+        }
+        if(data.update){
+          this.id=data.update[0];api.poll();api.update(...data.update);
+          post({rendered:api.inspect()});
+        }
+        clip();queue();
+      });
+      post({ready:true});
+    }
+  };
+}
+export function buildHTML(){
+  const style=readFileSync(new URL('./style.css',import.meta.url),'utf8');
+  const install='('+require('./widget.cjs').toString()+')('+require('./theme.cjs').toString()+','+
+    require('./views.cjs').toString()+','+JSON.stringify(style)+')';
+  return `<!doctype html><html><head><meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+    <style>html,body{overflow:hidden;margin:0;background:var(--color-token-bg-primary)}
+    html.light{color-scheme:light;--color-token-bg-primary:#fff;--color-token-text-primary:#222;--color-token-text-secondary:#666}
+    html.dark{color-scheme:dark;--color-token-bg-primary:#212121;--color-token-text-primary:#efefef;--color-token-text-secondary:#bcbcbc}
+    </style></head><body><script>(${attach.toString()})();${install};</script></body></html>`;
+}

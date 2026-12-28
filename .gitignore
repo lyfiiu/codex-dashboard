@@ -6,3 +6,6 @@ resume-claims/
 *.zip
 .env*
 Thumbs.db
+native/obj/
+native/bin/
+codex/bin/

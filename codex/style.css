@@ -33,6 +33,12 @@ button:disabled{cursor:default;opacity:.6}
 .metric[data-tone=bad]{color:var(--red)}
 .metric[data-tone=ok]{color:var(--teal)}
 .metric b{font-size:10.5px;font-weight:600;letter-spacing:.02em;color:var(--sub)}
+.metric[data-id=kind]{font-weight:520;background:var(--hover);white-space:nowrap}
+.draft{display:block;margin:6px 0 10px;resize:vertical;width:100%;min-height:48px;max-height:128px;
+  background:var(--hover);border:1px solid var(--line);border-radius:9px;padding:7px 10px;font:inherit;
+  color:var(--ink);outline:none;user-select:text;cursor:text}
+.draft:focus{border-color:var(--blue)}
+.draft:disabled{opacity:.65}
 .metric .small{color:var(--hint);font-size:10px;margin-left:-2px}
 .strip.compact .metric{padding-inline:3px;gap:3px;font-size:11.5px}
 .strip.mini .metric{min-width:24px;font-size:11px}

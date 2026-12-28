@@ -1,6 +1,7 @@
 // One explicit opt-in applies to one turn of one local ChatGPT thread.
 // The renderer never supplies a command, prompt, reset time, or success flag.
-import { spawn, execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { mkdir, open, stat } from 'node:fs/promises';
 import { statSync } from 'node:fs';
@@ -16,7 +17,7 @@ const usablePercent = n => Number.isFinite(n) && n >= 0 && n <= 100;
 
 // Read-only, short-lived stdio server. No thread/resume or turn/start here.
 // account/read is used solely to compare account boundaries in memory.
-async function withServer(cli, inspect) {
+export async function withServer(cli, inspect) {
   const child=spawn(cli,['app-server','--stdio'],{windowsHide:true,stdio:['pipe','pipe','ignore']});
   const lines=createInterface({input:child.stdout});
   let sequence=0, pending, closed=false;
@@ -124,12 +125,18 @@ async function claimOnce(directory, id, turnId){
   }catch(e){if(e.code==='EEXIST')return false;throw e}
 }
 
-function enqueue(cli,id){
-  return new Promise((resolve,reject)=>{
-    // Only the desktop can consume the queue when ready. No sandbox, approval
-    // or model overrides, no --last, and no new session when an ID is missing.
-    execFile(cli,['queue','--thread',id,'--message','继续'],{windowsHide:true,timeout:20_000},
-      error=>error?reject(error):resolve());
+export function resumeText(value='继续'){
+  if(typeof value!=='string'||value.length>1600||value.includes('\0'))return null;
+  return value.trim()||null;
+}
+
+// Use stdio so the user's draft never appears in command-line arguments.
+export function enqueue(cli,id,text,run=withServer){
+  if(!validId(id)||!resumeText(text))throw Error('无效的续跑任务');
+  return run(cli,async call=>{
+    const result=await call('thread/queue/add',{threadId:id,clientUserMessageId:randomUUID(),
+      input:[{type:'text',text,text_elements:[]}]});
+    if(!result?.queuedSubmission)throw Error('未确认投递');
   });
 }
 
@@ -137,7 +144,7 @@ export function createResume({
   cli, home, now=Date.now,
   directory=join(process.env.LOCALAPPDATA||homedir(),'Programs','CodexAntigrative','resume-claims'),
   inspect=(id,turnId)=>inspectThread(cli,home,id,turnId),
-  send=id=>enqueue(cli,id),
+  send=(id,text)=>enqueue(cli,id,text),
   backgroundReader=id=>new Reader(id,home)
 }={}){
   let active, last, disposed=false;
@@ -186,18 +193,18 @@ export function createResume({
     task.committed=true;
     update(task,'sending','正在提交原会话队列');
     try{
-      await send(task.id);
+      await send(task.id,task.text);
       done(task,'queued','已向原会话排队一次，等待客户端接收');
     }catch{done(task,'unknown','投递结果未确认，请检查原会话。不会重发')}
   }
-  function tick({id,state,action}={}){
+  function tick({id,state,action,text}={}){
     const eligibleNow=!!cli && !disposed && validId(id) && eligible(state);
     if(active?.id===id && active && !active.committed){
       if(action==='cancel')cancel(active,'已关闭续跑');
       else if(state && !state.reading && state.turnId!==active.turnId)cancel(active,'已开始新一轮，已关闭续跑');
     }
-    if(!active && eligibleNow && action==='arm'){
-      active={id,turnId:state.turnId,phase:'armed',message:'仅本轮开启',next:0,resetAt:null};
+    if(!active && eligibleNow && action==='arm' && resumeText(text)){
+      active={id,text:resumeText(text),turnId:state.turnId,phase:'armed',message:'仅本轮开启',next:0,resetAt:null};
       last=undefined;
     }
     if(active && !active.pending && now()>=active.next){
@@ -209,11 +216,11 @@ export function createResume({
     }
     if(active && active.id===id){
       const {phase,message,resetAt}=active;
-      return {enabled:true,phase,message,resetAt,canArm:false};
+      return {enabled:true,phase,message,resetAt,text:active.text,canArm:false};
     }
     const recent=last && last.id===id && last.turnId===state?.turnId?last:null;
     const blocked=recent && ['queued','handled','unknown'].includes(recent.phase);
-    const hint=active?'已有其他会话开启续跑':eligibleNow?'仅本轮，官方确认额度恢复后发送一次“继续”':'仅支持正在执行或因额度停止的本地订阅会话';
+    const hint=active?'已有其他会话开启续跑':eligibleNow?'仅本轮，官方确认额度恢复后发送一次上方内容':'仅支持正在执行或因额度停止的本地订阅会话';
     return {enabled:false,phase:recent?.phase||'off',message:recent?.message||hint,
       resetAt:null,canArm:eligibleNow&&!active&&!blocked};
   }

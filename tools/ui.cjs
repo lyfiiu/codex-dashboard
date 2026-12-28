@@ -2,7 +2,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
 const base='..';
 const install='('+require(base+'/codex/widget.cjs').toString()+')('+require(base+'/codex/theme.cjs').toString()+','+require(base+'/codex/views.cjs').toString()+','+JSON.stringify(fs.readFileSync(require.resolve(base+'/codex/style.css'),'utf8'))+')';
 const id='019a1000-1111-7111-8111-aaaaaaaaaaaa';
-const panels=['speed','total','cache','history','fp','five','week','context'];
+const panels=['kind','speed','total','cache','history','fp','five','week','context'];
 (async()=>{
 fs.mkdirSync('ui-results',{recursive:true});
 const browser=await chromium.launch({channel:'msedge',headless:true});
@@ -20,9 +20,11 @@ try{
  const now=Date.now();
  const s=display({requested:'gpt-6.3-astra',reported:'gpt-6.3-astra',provider:'openai',effort:'high',total:usage({input_tokens:1234000,cached_input_tokens:1123400,output_tokens:30580}),last:usage({input_tokens:149500,output_tokens:700,cached_input_tokens:142290}),turn:46338,ttft:1568,capacity:258400,tps:93.2,generation:true,limits:[{used:43,end:now+15806000,minutes:300},{used:37,end:now+320000000,minutes:10080}],limitAt:now,calls:22,compactions:2,compactedAt:now-3180000,beforeCompact:244982,afterCompact:30652,composition:{system:13000,user:4200,assistant:32000,tools:86000,other:15000},trend:[82,70,73,91,96,88,65,62,74,76,88,91,70,78,99,96,94,90,87,93.2].map((v,i)=>({speed:v,cache:.5+v/200}))});
  const h={sessions:71,all:{input:36000000,cached:31000000,output:2650000,total:38650000,usd:158.4},current:{usd:2.56},today:{total:3752832,usd:13.25},week:{total:15633465,usd:71.3},models:[{model:'gpt-6.3-astra',total:27410000},{model:'gpt-6.2-sol',total:11240000}],days:[10,34,22,54,70,96,74,25,50,94,85,56,37,82].map((n,i)=>({date:'2026-12-'+(14+i),total:n*40000,usd:n*.21})),rates:{input:8,cached:.4,output:40,source:'OpenAI Standard'},windows:s.limits.map(w=>({...w,samples:34,perHour:16.5,at:now,eta:now+12436000}))};
- const report={state:'行为相符',top:s.model,candidates:[{model:s.model,weight:86},{model:'gpt-6.2-astra',weight:11},{model:'gpt-6-astra',weight:3}],at:'15:08:12'};
- const resume={enabled:false,canArm:true,message:'仅本轮，官方确认额度恢复后发送一次“继续”'};
- const update=async()=>p.evaluate(a=>window.__codexAntigrativePulse.update(...a),[id,s,h,report,resume]);
+ h.evidence={model:s.model,calls:162,threads:8,matched:162,mismatches:0,at:now};h.style={model:s.model,n:26,rank:.31};h.windows[0].threads=8;
+ const activation={canArm:true,model:s.model,message:'仅下次重置，需保持应用运行'};
+ const report={model:s.model,provider:'openai',effort:'high',state:'行为相符',top:s.model,candidates:[{model:s.model,weight:86},{model:'gpt-6.2-astra',weight:11},{model:'gpt-6-astra',weight:3}],at:'15:08:12'};
+ const resume={enabled:false,canArm:true,message:'核实额度恢复后，向原会话排队一次'};
+ const update=async()=>p.evaluate(a=>window.__codexAntigrativePulse.update(...a),[id,s,h,report,resume,activation]);
  await update();
  const root=p.locator('#codex-antigrative-dashboard');
  const bar=root.locator('.strip');
@@ -42,34 +44,36 @@ try{
        await menu(key).screenshot({path:'ui-results/card-'+mood+'-'+key+'.png'});
      }
      if(key==='fp'||key==='five'){
-       await menu(key).locator('button:not(.exit)').click();
+       await menu(key).locator('button:not(.exit,.activate)').click();
        const job=await p.evaluate(()=>window.__codexAntigrativePulse.poll());
        assert.equal(job.ask.what,key==='fp'?'probe':'arm');assert.equal(job.ask.id,id);
        assert.equal((await p.evaluate(()=>window.__codexAntigrativePulse.poll())).ask,null);
        await update();
-       assert(await menu(key).locator('button:not(.exit)').isEnabled());
+       assert(await menu(key).locator('button:not(.exit,.activate)').isEnabled());
      }
      await p.keyboard.press('Escape');
      assert(!await menu(key).isVisible());
    }
  }
  // Documentation only. Show three independent popovers side by side, using synthetic data.
- await p.setViewportSize({width:1120,height:766});await p.waitForTimeout(120);
+ await p.setViewportSize({width:1120,height:998});await p.waitForTimeout(120);
  await p.evaluate(()=>{
    const host=document.getElementById('codex-antigrative-dashboard');
    const root=host.shadowRoot;
    const preview=document.createElement('div');preview.id='sample';
    preview.style.cssText='position:fixed;inset:0;pointer-events:none';
-   for(const [i,key] of ['history','five','context'].entries()){
+   for(const [i,key] of ['fp','five','context'].entries()){
      const clone=root.getElementById('panel-'+key).cloneNode(true);
      clone.removeAttribute('id');clone.hidden=false;
-     clone.style.cssText='bottom:162px;left:'+(44+i*352)+'px;max-height:555px';
-     clone.querySelector('.exit').remove();preview.append(clone);
+     clone.style.cssText='bottom:162px;left:'+(44+i*352)+'px;max-height:788px';
+     clone.querySelector('.exit').remove();
+     if(key==='five'){clone.querySelector('textarea').value='继续剩余步骤，完成后运行测试。'}
+     preview.append(clone);
    }
    root.append(preview);
    const label=document.createElement('div');
    label.style.cssText='position:fixed;top:23px;left:45px;right:45px;display:flex;justify-content:space-between;align-items:baseline;font-size:18px;font-weight:600;letter-spacing:-.3px';
-   label.textContent='Codex Dashboard';
+   label.textContent='Codex Dashboard  3.0';
    const info=document.createElement('span');info.style.cssText='font-size:12px;color:#a1a1a1;font-weight:400';
    info.textContent='独立面板预览    ·    示例数据';label.append(info);
    preview.append(label);

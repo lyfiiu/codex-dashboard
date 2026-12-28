@@ -1,13 +1,18 @@
 import { execFile } from 'node:child_process';
 import { probe } from './probe.mjs';
 
-function confirm(kind,model,provider){
+import {resumeText} from './resume.mjs';
+import {scope} from './activation.mjs';
+
+function confirm(kind,model,provider,content=''){
   // Confirm paid work and unattended actions outside the renderer. Only use
   // model/provider values from the selected rollout; scripts are never interpolated.
   const script=`$ErrorActionPreference='Stop'
     Add-Type -AssemblyName System.Windows.Forms
     $message=if($env:PULSE_ACTION -eq 'arm'){
-      '仅对当前会话的本轮任务开启。若 5 小时额度耗尽导致本轮失败，确认恢复后将向原会话自动发送一次“继续”。这会消耗额度，并沿用原任务权限。请保持应用运行。'
+      '仅限本轮因 5h 额度耗尽失败并确认恢复后，自动向原会话发送一次以下内容。将消耗额度并沿用原任务权限。'+[Environment]::NewLine+[Environment]::NewLine+$env:PULSE_BODY
+    }elseif($env:PULSE_ACTION -eq 'activate'){
+      "下次 5h 重置并核实额度后，自动用 $env:PULSE_MODEL 进行一次独立指纹采样以尝试启动下一轮计时？会消耗额度。预约跨重启保留一次，可在 5h 面板取消。"
     }else{
       "通过本机 Codex CLI 对 $env:PULSE_MODEL（$env:PULSE_PROVIDER）发起一次临时数字采样？会消耗额度。结果只代表这次调用。"
     }
@@ -15,7 +20,7 @@ function confirm(kind,model,provider){
     if($answer -ne 'Yes'){exit 3}`;
   return new Promise((resolve,reject)=>execFile('powershell.exe',
     ['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],
-    {windowsHide:true,timeout:90000,env:{...process.env,PULSE_ACTION:kind,PULSE_MODEL:model,PULSE_PROVIDER:provider}},e=>{
+    {windowsHide:true,timeout:90000,env:{...process.env,PULSE_ACTION:kind,PULSE_BODY:content,PULSE_MODEL:model,PULSE_PROVIDER:provider}},e=>{
       if(!e)resolve(true);
       else if(e.code===3)resolve(false);
       else reject(Error(e.killed?'确认超时，请重试':'无法打开系统确认框，请检查 Windows PowerShell'));
@@ -23,33 +28,53 @@ function confirm(kind,model,provider){
 }
 
 export class Actions {
-  constructor(cli,controller,approve=confirm,sample=probe){
+  constructor(cli,controller,approve=confirm,sample=probe,{store,activation}={}){
     this.cli=cli;this.controller=controller;this.approve=approve;this.sample=sample;
-    this.records=new Map();
+    this.records=new Map();this.store=store;this.activation=activation;
+    this.latest=new Map();
   }
-  async startProbe(key,s,turn){
+  async startProbe(key,s,turn,auto=false){
     this.busy=true;
     const put=entry=>{this.records.set(key,entry);if(this.records.size>64)this.records.delete(this.records.keys().next().value)};
     try{
-      put({state:'请在 Windows 窗口确认采样',busy:true});
-      if(!await this.approve('probe',s.model,s.provider)||key!==this.key||turn!==this.turn){put({state:'检测已取消'});return}
+      if(!auto){
+        put({state:'请在 Windows 窗口确认采样',busy:true});
+        if(!await this.approve('probe',s.model,s.provider)||key!==this.key||turn!==this.turn){put({state:'检测已取消'});return}
+      }
       put({state:'正在采样，最长等待 120 秒',busy:true});
       const result=await this.sample(s,this.cli);
-      put({...result,at:new Date().toLocaleTimeString('zh-CN')});
-    }catch(e){put({state:String(e.message).slice(0,100)})}
+      const done={...result,model:s.model,provider:s.provider,effort:s.effort,auto,
+        at:new Date().toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})};
+      put(done);this.latest.set(s.scope,done);
+      if(s.scope)try{this.store?.put('report-'+s.scope,done)}catch{}
+    }catch(e){put({state:String(e.message).slice(0,100)});if(auto)throw e}
     finally{this.busy=false}
   }
-  async requestArm(turn,s){
+  async requestActivation(turn,s,account){
     this.pending=turn;
     try{
-      const yes=await this.approve('arm',s.model,s.provider);
-      if(yes&&this.turn===turn)this.grant=turn;
+      const yes=await this.approve('activate',s.model,s.provider);
+      if(yes&&this.turn===turn&&this.key===this.pendingKey)this.activation.arm(s,account);
+    }catch{this.activation.message='无法保存预约，请重新开启'}
+    finally{this.pending=null}
+  }
+  async requestArm(turn,s,text){
+    this.pending=turn;
+    try{
+      const yes=await this.approve('arm',s.model,s.provider,text);
+      if(yes&&this.turn===turn&&this.key===this.pendingKey)this.grant={turn,key:this.key,text};
       else this.notice={turn,message:'未开启自动继续'};
     }catch(e){this.notice={turn,message:e.message}}
     finally{this.pending=null}
   }
-  tick(id,state,s,ask){
-    const key=this.key=s?[id,s.provider,s.model,s.effort].join('|'):null;
+  tick(id,state,s,ask,account,alternate){
+    const free=()=>!this.pending&&!this.busy;
+    void this.activation?.tick(free,task=>this.startProbe(
+      [task.scope,task.provider,task.model,task.effort].join('|'),task,null,true));
+    const tag=scope(state?.owner,state?.user);
+    const key=this.key=s?[tag||id,s.provider,s.model,s.effort].join('|'):null;
+    if(s)s={...s,scope:tag};
+    const plan=alternate?{...alternate,scope:tag}:s;
     const turn=this.turn=s?[id,state.turnId].join('|'):null;
     if(!s){this.grant=null;this.controller.tick({});return {}}
     const valid=ask?.id===id && ask.model===s.model && ask.provider===s.provider &&
@@ -60,20 +85,34 @@ export class Actions {
       else this.notice={turn,message};
     }
     const what=valid?ask.what:null;
-    const action=what==='cancel'?'cancel':this.grant&&this.grant===turn?'arm':undefined;
+    const text=this.grant?.text;
+    const action=what==='cancel'?'cancel':this.grant?.turn===turn&&this.grant.key===key?'arm':undefined;
     this.grant=null;
     if(action)this.notice=null;
-    let resume=this.controller.tick({id,state,action});
-    if(what==='arm'&&resume.canArm&&!this.pending&&!this.busy){
-      this.notice=null;void this.requestArm(turn,s);
+    let resume=this.controller.tick({id,state,action,text});
+    if(what==='deactivate'&&this.activation?.task){
+      try{this.activation.stop()}catch{this.activation.message='未能取消，请重试'}
     }
-    if(what==='probe'&&!this.busy&&!this.pending&&s.model&&s.provider&&!s.reading)void this.startProbe(key,s,turn);
+    if(what==='activate'&&this.activation?.canArm(plan,account)&&free()){
+      this.pendingKey=key;void this.requestActivation(turn,plan,account);
+    }
+    if(what==='arm'&&resume.canArm&&!this.pending&&!this.busy){
+      const text=resumeText(ask.text);
+      if(!text)this.notice={turn,message:'请填写 1 至 1600 个字符'};
+      else{this.pendingKey=key;this.notice=null;void this.requestArm(turn,s,text)}
+    }
+    if(what==='probe'&&(!s.kind||s.kind==='local')&&!this.busy&&!this.pending&&s.model&&s.provider&&!s.reading)void this.startProbe(key,s,turn);
     if(!resume.enabled){
       if(this.notice?.turn===turn)resume={...resume,message:this.notice.message};
       if(this.pending||this.busy)resume={...resume,canArm:false,message:this.pending?'请在系统窗口确认开启':'请等待模型检测结束'};
     }
+    if(tag&&!this.latest.has(tag))this.latest.set(tag,this.store?.get('report-'+tag));
     let report=this.records.get(key);
+    if(!report?.busy&&this.latest.has(tag)&&this.latest.get(tag)&&(!report||report.model))report=this.latest.get(tag);
+    if(report?.model)report={...report,other:report.model!==s.model||report.provider!==s.provider||s.kind==='cloud'};
     if((this.busy&&!report?.busy)||this.pending)report={state:'其他操作进行中，请稍候',busy:true};
-    return {report,resume};
+    const activation=this.activation?.status(plan,account);
+    if(activation&&!free())activation.busy=true;
+    return {report,resume,activation};
   }
 }

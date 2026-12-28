@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import {sampleStyle,styleChange} from './passive.mjs';
 import * as zlib from 'node:zlib';
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR, LONG = 272_000;
@@ -153,16 +154,24 @@ function processRow(index,event,custom,now){
   if(event.type==='session_meta'){
     if(p.id===index.id || p.session_id===index.id){
       index.owner=typeof p.creator_account_id==='string'?p.creator_account_id:null;
+      index.user=p.creator_user_id;
+      index.provider=p.model_provider;
       index.fork=!!p.forked_from_id;
     }
     return;
   }
   if(event.type==='turn_context'){
     index.model=validName(p.model)?p.model:null;
+    index.effort=validName(p.effort)?p.effort:null;
     return;
   }
   const at=Date.parse(event.timestamp);
   if(!Number.isFinite(at))return;
+  if(event.type==='response_item'&&!index.fork){
+    const candidate=sampleStyle(p,at,index.model);
+    if(candidate){index.styles.push(candidate);if(index.styles.length>100)index.styles.shift()}
+    return;
+  }
   const record=event.type==='token_usage_record';
   if(!record && !(event.type==='event_msg' && p.type==='token_count'))return;
   const total=totals(record?p.thread_token_usage:p.info?.total_token_usage);
@@ -171,6 +180,20 @@ function processRow(index,event,custom,now){
     // A fork may include the original thread's snapshots.
     if(total&&total.total>index.prev.total)index.prev=total;
     return;
+  }
+  if(record && validName(p.model) && total?.total>(index.lastSignal||0)){
+    index.lastSignal=total.total;
+    const model=index.model||p.model;
+    const info=index.signals.get(model)||{calls:0,matched:0,mismatches:0,changes:0};
+    info.calls++;
+    if(index.model===p.model)info.matched++;
+    else if(index.model)info.mismatches++;
+    const fp=p.system_fingerprint??p.metadata?.system_fingerprint??p.usage_metadata?.metadata?.system_fingerprint;
+    if(validName(fp)){
+      if(info.fp&&info.fp!==fp)info.changes++;
+      info.fp=fp;info.fpAt=at;
+    }
+    index.signals.set(model,{...info,model,reported:p.model,at,effort:index.effort});
   }
   if(total){
     if(index.fork&&index.prev.total===0&&last&&last.total<total.total){
@@ -212,7 +235,7 @@ async function readEvents(file,index,custom,now,compressed){
         if(!overflow){
           const line=tail.length?Buffer.concat([tail,part]):part;
           const prefix=line.toString('utf8',0,Math.min(line.length,384));
-          if(/"(session_meta|turn_context|token_usage_record|token_count)"/.test(prefix)){
+          if(/"(session_meta|turn_context|token_usage_record|token_count)"/.test(prefix)||prefix.includes('"response_item"')&&prefix.includes('"assistant"')){
             let event;
             try{event=JSON.parse(line.toString())}catch{}
             if(event)processRow(index,event,custom,now);
@@ -260,10 +283,10 @@ async function indexFile(file,prior,custom,now){
   if(existing&&size===prior.size&&mtimeMs===prior.mtimeMs)return prior;
   if(compressed&&typeof zlib.createZstdDecompress!=='function')throw Error('Missing zstd support');
   const append=existing&&!compressed&&size>prior.size;
-  const index={...aggregate(),path,id,size,mtimeMs,ino,samples:new Map(),offset:0,prev:zero()};
+  const index={...aggregate(),path,id,size,mtimeMs,ino,samples:new Map(),signals:new Map(),styles:[],offset:0,prev:zero()};
   if(append){
     merge(index,prior);
-    Object.assign(index,{offset:prior.offset,prev:prior.prev,model:prior.model,owner:prior.owner,fork:prior.fork});
+    Object.assign(index,{offset:prior.offset,prev:prior.prev,model:prior.model,owner:prior.owner,fork:prior.fork,effort:prior.effort,provider:prior.provider,user:prior.user,signals:structuredClone(prior.signals),lastSignal:prior.lastSignal,styles:prior.styles.slice()});
     for(const [k,value] of prior.samples)if(value.at>now-DAY)index.samples.set(k,value);
   }
   if(size)await readEvents(path,index,custom,now,compressed);
@@ -318,7 +341,7 @@ export class History {
   constructor(home=process.env.CODEX_HOME||join(homedir(),'.codex'),pricePath=configPath){
     this.home=home;
     this.pricePath=pricePath;
-    this.index=new Map();
+    this.index=new Map();this.accountSamples=new Map();
     this.lastScan=0;
     this.custom=new Map();
     this.skipped=0;
@@ -355,21 +378,48 @@ export class History {
     this.cache=null;this.skipped=skipped;
   }
 
+  observeAccount(account,now=Date.now()){
+    if(!account?.owner||!account.user)return;
+    const key=JSON.stringify([account.owner,account.user]);
+    let index=this.accountSamples.get(key);
+    if(!index)this.accountSamples.set(key,index={samples:new Map()});
+    for(const [slot,w] of index.samples)if(w.at<now-DAY)index.samples.delete(slot);
+    for(const w of account.windows)sample(index,w,account.at);
+    this.cache=null;
+  }
   snapshot(id,state={},now=Date.now()){
-    if(!this.lastScan||now-this.lastScan>30_000)void this.refresh(now);
+    if(!this.lastScan||now-this.lastScan>8_000)void this.refresh(now);
     const model=state?.reported||state?.requested||state?.model;
     const totals=state?.totals??state?.total;
-    const key=JSON.stringify([id,totals?.total,state?.at,model,state?.limitAt,state?.limits,
+    const entry=this.index.get(id);
+    const owner=state.owner||entry?.owner, user=state.user||entry?.user;
+    const provider=state.provider||entry?.provider;
+    const selected=state.requested||model;
+    const key=JSON.stringify([id,owner,user,provider,selected,totals?.total,state?.at,model,state?.limitAt,state?.limits,
       Math.floor(now/30_000),day(now),this.lastScan]);
     if(this.cache?.key===key)return this.cache.value;
-    const entry=this.index.get(id);
+    const signals=new Map(),styles=[];
     const all=aggregate(), current=aggregate();
     let sessions=0;
-    const observations=[];
+    const observations=[...this.accountSamples.get(JSON.stringify([owner,user]))?.samples.values()||[]];
+    const contributing=new Map();
     for(const item of this.index.values()){
       if(item.sum.total){sessions++;merge(all,item)}
-      if(item===entry||entry?.owner&&item.owner===entry.owner){
+      if(item===entry||owner&&item.owner===owner&&(!user||!item.user||item.user===user)){
         for(const value of item.samples.values())if(value.at>=now-DAY)observations.push(value);
+        if(item.samples.size)contributing.set(item.id,item.samples);
+        if(item.provider!==provider)continue;
+        styles.push(...item.styles);
+        for(const [name,x] of item.signals){
+          const agg=signals.get(name)||{model:name,threads:0,calls:0,matched:0,mismatches:0,changes:0,at:0};
+          agg.threads++;agg.calls+=x.calls;agg.matched+=x.matched;agg.mismatches+=x.mismatches;agg.changes+=x.changes;
+          if(x.at>agg.at)Object.assign(agg,{at:x.at,reported:x.reported,effort:x.effort});
+          if(x.fpAt>(agg.fpAt||0)){
+            if(agg.fp&&agg.fp!==x.fp)agg.changes++;
+            agg.fp=x.fp;agg.fpAt=x.fpAt;
+          }else if(x.fp&&agg.fp!==x.fp)agg.changes++;
+          signals.set(name,agg);
+        }
       }
     }
     if(entry)merge(current,entry);
@@ -391,9 +441,17 @@ export class History {
     for(const sample of observations){
       if(sample.at>(newest.get(sample.minutes)?.at??0))newest.set(sample.minutes,sample);
     }
-    const windows=[...newest.values()].map(w=>forecast(w,observations,now));
+    const windows=[...newest.values()].map(w=>{
+      const item=forecast(w,observations,now);
+      const since=w.at-(w.minutes>300?DAY:HOUR);
+      item.threads=[...contributing.values()].filter(samples=>[...samples.values()].some(
+        p=>p.at>=since && p.minutes===w.minutes && Math.abs(p.end-w.end)<2*MIN)).length;
+      return item;
+    });
+    const latest=[...signals.values()].sort((a,b)=>b.at-a.at)[0];
+    const evidence=selected?signals.get(selected):latest;
     const value={
-      loading:!this.lastScan,skipped:this.skipped,sessions,current:current.sum,
+      evidence,latest,style:styleChange(styles,selected||latest?.model),loading:!this.lastScan,skipped:this.skipped,sessions,current:current.sum,
       all:all.sum,today:all.days.get(day(now))??zero(),week,days,
       models:sorted(all.models),currentModels:sorted(current.models),
       rates:ratesFor(model,state?.last?.input,this.custom),pricesInvalid:this.pricesInvalid,windows
