@@ -5,6 +5,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
   window[key]?.dispose();
   const host=document.createElement('div');
   host.id='codex-antigrative-dashboard';
+  if(dock)host.setAttribute('data-native','');
   host.style.cssText='position:fixed;inset:0;z-index:995;pointer-events:none';
   document.body.append(host);
   const root=host.attachShadow({mode:'open'}), theme=createTheme();
@@ -128,6 +129,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
     anchor=detect();
     if((anchor?.current??null)!==id){
       id=anchor?.current??null;data=null;draft=undefined;queued=null;strip.hidden=true;dismiss();
+      strip.scrollLeft=0;
       for(const view of entries.values())view.rev=null;
     }
     return id;
@@ -186,10 +188,16 @@ module.exports=function installDashboard(createTheme,createViews,css){
         item.value.textContent=labels[k];item.value.hidden=!labels[k];
         if(k==='speed')item.unit.hidden=false;
       }
+      for(const k of ['speed','total','cache']){
+        if(strip.scrollWidth>space&&labels[k]==='—'){
+          entries.get(k).value.hidden=true;
+          entries.get(k).unit.hidden=true;
+        }
+      }
       if(strip.scrollWidth>space)entries.get('history').value.hidden=true;
       if(strip.scrollWidth>space)strip.classList.add('compact');
       if(strip.scrollWidth>space)entries.get('speed').unit.hidden=true;
-      for(const k of ['week','five','speed','total','cache']){
+      for(const k of ['speed','cache','total','week','five']){
         if(strip.scrollWidth<=space)break;
         entries.get(k).value.hidden=true;
       }

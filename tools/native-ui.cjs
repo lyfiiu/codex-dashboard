@@ -2,26 +2,65 @@ const {chromium}=require('playwright-core');
 const assert=require('node:assert/strict');
 (async()=>{
 const {buildHTML}=await import('../codex/native-view.mjs');
+const {resolveSurface}=await import('../codex/surface.mjs');
 const browser=await chromium.launch({channel:'msedge',headless:true});
 try{
- const p=await browser.newPage({viewport:{width:960,height:760},deviceScaleFactor:1.5});
+ for(const scale of [1,1.25,1.5,2]){
+ const p=await browser.newPage({viewport:{width:960,height:760},deviceScaleFactor:scale});
  const errors=[];p.on('pageerror',e=>errors.push(e.message));
  await p.evaluate(()=>{
    window.jobs=[];
    window.chrome.webview={postMessage:m=>jobs.push(m),addEventListener:(event,fn)=>window.fromNative=data=>fn({data})};
  });
  await p.setContent(buildHTML());
- const send=data=>p.evaluate(data=>window.fromNative(data),data);
+ const send=data=>{
+   if(data.layout){
+     const layout={...data.layout};
+     for(const k of ['left','right','cy','menuTop'])if(k in layout)layout[k]=Math.round(layout[k]*scale/1.5);
+     data={layout};
+   }
+   return p.evaluate(data=>window.fromNative(data),data);
+ };
  const id='019a1000-1111-7111-8111-aaaaaaaaaaaa';
  const local={turnId:id,model:'test',provider:'openai',kind:'local',trend:[],limits:[],context:'25%',fraction:.25};
  const win={minutes:300,end:Date.now()+3600000,used:32,threads:3,samples:10,at:Date.now(),eta:Date.now()+2500000,recent:[[Date.now()-60000,75],[Date.now(),68]]};
- const h={windows:[win],evidence:{calls:10,matched:9,mismatches:1,threads:3,model:'test'}};
+ const h={windows:[win,{...win,minutes:10080,used:4}],evidence:{calls:10,matched:9,mismatches:1,threads:3,model:'test'}};
  const report={model:'test',state:'行为相符',provider:'openai'};
  const refresh=(message='待确认')=>send({update:[id,local,h,report,{canArm:true,message},{canArm:true,model:'test',message:'仅一次'}]});
  await send({layout:{left:240,right:1080,cy:1080,dark:true}});
  await refresh();
  const root=p.locator('#codex-antigrative-dashboard');
  const button=name=>root.locator('[data-id='+name+']');
+ // The WebView and native cutout must be stationary even on the first
+ // frame. Observe real animation frames, including a live refresh in flight.
+ for(const dark of [true,false]){
+   await send({layout:{left:240,right:1080,cy:1080,dark}});
+   const probe=await root.evaluate(async (node,{id,local,h,report})=>{
+     const root=node.shadowRoot,raf=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+     await raf();await raf();
+     const start=window.jobs.length;
+     root.querySelector('[data-id=fp]').click();
+     const frames=[];
+     for(let i=0;i<12;i++){
+       if(i===3)window.fromNative({update:[id,local,h,report,{},{}]});
+       const panel=root.getElementById('panel-fp'),box=panel.getBoundingClientRect(),css=getComputedStyle(panel);
+       frames.push([box.x,box.y,box.right,box.bottom,css.animationName,css.transform,css.boxShadow,css.opacity]);
+       await raf();
+     }
+     const cuts=window.jobs.slice(start).filter(m=>m.regions?.length===2).map(m=>m.regions[1]);
+     window.fromNative({dismiss:true});await raf();await raf();
+     return {frames,cuts,dpr:window.devicePixelRatio};
+   },{id,local,h,report});
+   const {frames,cuts,dpr}=probe;
+   assert.equal(new Set(frames.map(x=>JSON.stringify(x))).size,1,'popup moved during initial paint');
+   assert.deepEqual(frames[0].slice(4),['none','none','none','1']);
+   assert.equal(cuts.length,1,'opening a menu should publish exactly one native clip');
+   const [x,y,w,height]=cuts[0],[l,t,r,b]=frames[0];
+   assert(x>=l*dpr&&y>=t*dpr&&x+w<=r*dpr&&y+height<=b*dpr);
+   console.log('stationary popup',dark?'dark':'light',dpr,frames.length,'samples',cuts.length,'clip');
+ }
+ await send({layout:{left:240,right:1080,cy:1080,dark:true}});
+ await refresh();
  await button('five').click();
  const input=root.locator('textarea');
  await input.fill('请继续下一步\n保留我的改动');
@@ -37,11 +76,17 @@ try{
  assert(await input.isDisabled());await root.locator('.activate').click();assert.equal((await lastAsk()).what,'deactivate');
  await send({switching:true});
  assert.equal(await root.locator('.strip:visible').count(),0);
- await send({layout:{left:240,right:1080,cy:1080,dark:true,menuTop:862,fill:'#353637'}});
- const cloud={chat:{short:'云端',label:'ChatGPT 云端',code:'chat',permission:true,why:'ChatGPT 入口'},kind:'cloud',model:'gpt-6-sol',provider:'ChatGPT',visible:1542,context:'—',trend:[],limits:[]};
+ await send({layout:{left:480,right:1080,cy:1080,dark:true,menuTop:862,fill:'#353637'}});
+ const chat=resolveSurface({permission:true},[{id,work:true,host:'chatgpt'}],{family:'chatgpt',ref:id}).chat;
+ const cloud={chat,kind:'cloud',model:'gpt-6-sol',provider:'ChatGPT',visible:1542,context:'—',trend:[],limits:[]};
  await send({update:['cloud-x',cloud,{...h,retention:{threads:2,n:5,typical:600000,longest:600000,bins:[{n:5,hits:4,label:'5–15 分'}]}},report,{},{}]});
  assert.equal(await root.locator('.menu:visible').count(),0);
  await button('kind').click();assert.match(await root.locator('#panel-kind').innerText(),/ChatGPT 云端/);
+ assert.match(await root.locator('#panel-kind').innerText(),/Work/);
+ assert.match(await root.locator('#panel-kind').innerText(),/chatgpt/);
+ assert.equal(await button('kind').innerText(),'ChatGPT 云端');
+ assert.match(await button('five').innerText(),/68%/);
+ assert.match(await button('week').innerText(),/96%/);
  await root.locator('#panel-kind summary').click();
  assert.equal(await root.locator('#panel-kind .route').count(),8);
  const rect=await root.locator('#panel-kind').boundingBox();
@@ -55,8 +100,19 @@ try{
  assert.doesNotMatch(await root.locator('#panel-fp').innerText(),/行为相符|test|个会话/);
  await send({dismiss:true});
  assert.equal(await root.locator('.menu:visible').count(),0);
+ const task=resolveSurface({mode:'chatgpt'},[],{family:'thread',ref:id,host:'durable'}).chat;
+ await send({update:['cloud-y',{...cloud,chat:task},h,report,{},{}]});
+ assert.equal(await button('kind').innerText(),'Codex Cloud');
+ await button('kind').click();
+ const detail=await root.locator('#panel-kind').innerText();
+ assert.match(detail,/Codex Cloud/);assert.match(detail,/hostId=durable/);
+ assert.doesNotMatch(detail,/ChatGPT 历史同步/);
+ await button('five').click();assert.equal(await root.locator('#panel-five textarea').count(),0);
+ await send({dismiss:true});
  const states=await p.evaluate(()=>window.jobs.filter(m=>m.regions).map(m=>m.regions.length));
  assert(states.includes(2));assert(states.includes(1));assert.deepEqual(errors,[]);
+ await p.close();
+ }
  console.log('native bridge, region clipping, custom drafts, activation and cloud panel verified');
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

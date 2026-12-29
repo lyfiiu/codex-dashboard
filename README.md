@@ -1,4 +1,4 @@
-# Codex Dashboard 3.1
+# Codex Dashboard 3.2
 
 Windows 版 Codex 输入栏的九个用量面板。从原来的 ChatGPT / Codex 图标启动即可。悬停看详情，点击固定，用左右方向键切换，按 Esc 关闭。窄窗口可以横向滚动。
 
@@ -27,26 +27,35 @@ Windows 版 Codex 输入栏的九个用量面板。从原来的 ChatGPT / Codex 
 | 7d | 周额度、重置时刻、倒计时与跨会话预测 |
 | 圆环 | 最近调用占用、可用空间、按可见内容估算的构成比例、压缩次数及压缩前后用量 |
 
-**数据范围**　选择或标题变化会唤醒窗口检测，识别到切换后立即清空旧数据并请求新面板。读取中的旧结果按版本丢弃，最近 5 个会话保留增量读取位置。前台无事件时约每 110 毫秒加上读取耗时复核一次。未切换时当前会话约每 1.25 秒检查一次，其他本机记录约每 8 秒合并。账号额度通过 [Codex App Server](https://learn.chatgpt.com/docs/app-server) 定期读取。5h 和周预测使用同一账号、工作区和重置窗口内所有对话的可用快照，每分钟只取最后一次。只有消耗同一订阅配额的活动才会体现在相应趋势中。样本不足或过期时不预测。历史统计与价格见[统计和费率](codex/PRICING.md)。
+**数据范围**　桌面端路由变化会直接触发刷新，选择或标题变化也会唤醒窗口检测，识别到切换后立即清空旧数据并请求新面板。读取中的旧结果按版本丢弃，最近 5 个会话保留增量读取位置。前台无事件时约每 110 毫秒加上读取耗时复核一次。未切换时当前会话约每 1.25 秒检查一次，其他本机记录约每 8 秒合并。账号额度通过 [Codex App Server](https://learn.chatgpt.com/docs/app-server) 定期读取。5h 和周预测使用同一账号、工作区和重置窗口内所有对话的可用快照，每分钟只取最后一次。只有消耗同一订阅配额的活动才会体现在相应趋势中。样本不足或过期时不预测。历史统计与价格见[统计和费率](codex/PRICING.md)。
 
 **云端聊天**　面板兼容单行和双行输入栏，遇到限额提示时为提示卡和输入文字留出空间。切到其他程序时只关闭浮层菜单。无本地会话日志的云端页面显示账号额度、跨对话趋势、共享采样、本地历史与当前可见文字的粗略 Token 估算。估算不含未显示的历史，可能含界面文字。无法读取云端实际逐次用量、缓存、上下文或后台指纹时保留空值。仅本地订阅会话支持续跑。识别有歧义时不会从其他对话借用用量。
 
 ## 聊天种类怎么判
 
-[Chat 和 Work 正在合并](https://learn.chatgpt.com/docs/whats-new/chat-and-work)，同一条聊天可以从问答进入工作任务。Instant、Thinking 属于推理选项，项目属于组织方式，临时聊天另作标记。下表是面板按使用场景划分的 8 类，功能和可见标记随版本与工作区权限变化。
+输入栏显示 **ChatGPT 云端**、**Codex Cloud** 或对应的本地、远程类型。展开可查看会话位置、任务环境、主机类型、脱敏路由和识别依据。[云端 Work 历史可以跨设备同步](https://learn.chatgpt.com/docs/whats-new)，[连接的电脑可以执行需要本机文件的步骤](https://learn.chatgpt.com/docs/whats-new/devday-2026)。[Codex Cloud](https://learn.chatgpt.com/docs/cloud) 的任务由 Codex 管理。能否在另一端的 ChatGPT 历史里看到一条任务，不能单独用来判断执行主机。
 
-| 面板场景 | 历史或任务位置 | 识别信号 |
+![聊天种类详情对照，使用模拟数据](codex/chats.png)
+
+### 判定顺序
+
+1. Windows 组件传入已挂载的桌面端进程号和启动时刻。面板监听对应主进程的当前日志，从 `IAB_LIFECYCLE` 导航通知提取 `ownerRoutePath`、窗口号、时间。只解析会话引用和 `hostId`。同名会话也能按 ID 切换。不会将日志行、原始路径、项目名或会话 ID 写入诊断状态。
+2. 对临时引用，只读查询 `CODEX_HOME/.codex-global-state.sqlite` 中的 `client-thread-bindings-v1`，找到真实 ID。`local-chatgpt:` 和 `client-new-thread:` 都是客户端别名。用 `thread-project-membership-host-ids` 交叉核对主机。
+3. 用 ID 查询 `CODEX_HOME/sqlite/codex.db` 的 `local_thread_catalog` 和 `local_thread_catalog_hosts`。本机线程还要匹配 `state_5.sqlite` 中的有效记录，才读取对应的本机用量、允许本机操作。默认的 `CODEX_HOME` 为 `%USERPROFILE%\.codex`。
+4. 已验证的桌面端版本为 `26.1218.14179.0`。其会话历史将两条云端 Work 样本列为 `kind=chatgpt, isWork=true`，目录对应 `conversation_origin=tpp`。Codex 云任务样本列为 `kind=codex, hostId=durable`。这些是当前版本的实测映射，客户端更新可能改变字段。面板运行时使用本机已有的只读元数据，无需额外请求聊天记录。
+
+| 常见场景 | 会话与任务 | 当前识别依据 |
 | --- | --- | --- |
-| ChatGPT 云端 | 普通问答和新版统一入口的工作任务，通常可以跨设备继续 | ChatGPT 入口或输入栏标记，无本地 Work 绑定 |
-| Work 云端 | 独立 Work 入口下的云端工作 | Work 入口与环境标记 |
-| 云端 + 电脑 | 云端调度，按授权使用连接电脑上的工具 | 工具栏显示已连接或正在使用此电脑 |
-| Work 本地 | 本地 Work 历史留在原电脑 | 本地 Work 绑定、来源标记或 Work Local 标记 |
-| Codex Local | 直接使用本机项目目录 | Codex 的此电脑环境或本机 Codex 线程匹配 |
-| Codex Worktree | 本机独立 Git 工作树 | Worktree 标记或匹配的工作树目录 |
-| Codex Cloud | 独立云端任务环境 | Codex 入口与 Cloud 环境标记 |
-| Codex SSH | 远程主机的项目目录 | Codex 入口与 SSH 主机标记 |
+| ChatGPT 云端 | ChatGPT 历史 | `/c/<id>`、`/g/<项目>/c/<id>` 或 ChatGPT 目录 |
+| ChatGPT 云端 · Work | 同步的工作会话 | ChatGPT 目录中 `conversation_origin=tpp` |
+| 云端 + 电脑 | 云端聊天可调用获准的本机工具 | ChatGPT 会话另有已连接电脑的状态 |
+| Work 本地 | 旧版本机 Work 历史 | 本机线程来源 `codex_work_desktop` |
+| Codex Local | 本机项目目录 | 线程路由与本机索引一致 |
+| Codex Worktree | 本机独立 Git 工作树 | 本机线程对应工作树路径或工作树环境 |
+| Codex Cloud | 独立云端任务 | `/local/<id>?hostId=durable` 或对应的 durable 主机映射 |
+| Codex SSH | SSH 主机的远程项目 | 远程路由及 SSH 主机标记 |
 
-[本机访问](https://learn.chatgpt.com/docs/enterprise/cloud-local-access)需要连接和授权。权限菜单只说明有设置入口。看不到连接状态时，保留云端类别。面板只使用界面标记和标题匹配的本机索引，忽略消息中自述的运行位置。只有唯一匹配的本地会话才能使用相应操作。重名、隐藏入口或未暴露环境时，部分属性会待识别。参见 [ChatGPT 使用说明](https://learn.chatgpt.com/docs/get-started-with-chatgpt)、[Codex 环境](https://learn.chatgpt.com/docs/environments/modes) 和 [远程连接](https://learn.chatgpt.com/docs/remote-connections)。
+上述是面板归纳的 8 种常见场景。桌面端共用 `/local/` 路由的前缀。权限菜单、输入框样式、聊天正文和项目位置都不能决定会话归属。Instant、Thinking 和临时聊天单独标记。没有路由时，只允许用唯一标题匹配目录作提示。重名、多个活动窗口、未解析的别名或来源冲突时显示待识别。仅靠标题不能读取某个本地线程的用量或触发其操作。
 
 ## 模型核对
 

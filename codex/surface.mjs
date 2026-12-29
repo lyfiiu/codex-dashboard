@@ -1,91 +1,97 @@
-import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {validId} from './session.mjs';
+import {openCatalog} from './catalog.mjs';
 
-// Execution and conversation location are independent. A permission menu is
-// shared by the cloud composer, and cannot identify a local session.
 const profiles={
-  chat:['云端','ChatGPT 云端','云端同步','按任务使用云端工具'],
-  work:['Work 云','Work 云端','云端同步','云端工作环境'],
-  linked:['云+电脑','云端 · 已连接电脑','云端同步','云端可调用已授权电脑'],
-  legacy:['Work 本地','Work 本地','保存在这台电脑','本机工具'],
-  local:['本地','Codex Local','本机线程','当前项目目录'],
+  chat:['ChatGPT 云端','ChatGPT 云端','ChatGPT 历史同步','按任务使用云端工具'],
+  work:['ChatGPT 云端','ChatGPT 云端','ChatGPT 历史同步','Work 云端任务'],
+  linked:['ChatGPT 云端','ChatGPT 云端','ChatGPT 历史同步','可调用已连接的电脑'],
+  legacy:['Work 本地','Work 本地','本机历史','本机工具'],
+  local:['Codex 本地','Codex Local','本机线程','当前项目目录'],
   tree:['工作树','Codex Worktree','本机线程','独立 Git 工作树'],
-  cloud:['云任务','Codex Cloud','云端任务','独立云端工作区'],
-  ssh:['SSH','Codex SSH','远程项目','SSH 主机'],
-  unknown:['待识别','待识别','待识别','待识别']
+  cloud:['Codex Cloud','Codex Cloud','Codex 任务列表','独立云端工作区'],
+  ssh:['Codex SSH','Codex SSH','远程项目','SSH 主机'],
+  remote:['Codex 远程','Codex 远程','远程项目','远程主机'],
+  unknown:['待识别','待识别','—','—']
 };
-export function resolveSurface(view,rows=[]){
-  const title=view.title?.trim();
-  const matches=rows.filter(row=>title&&validId(row.id)&&(row.name===title||row.title===title));
-  const row=matches.length===1?matches[0]:null;
-  const origin=row?.originator;
-  const legacy=row?.work||origin==='codex_work_desktop';
-  const mode=view.mode, env=view.env;
-  // The unified desktop also puts “Work with ChatGPT” in real Codex
-  // threads. A placeholder is weaker than an explicit app selector.
-  const hint=mode==='chat-hint'&&origin!=='Codex Desktop';
-  const chatGPT=mode==='chatgpt'||mode==='work'||hint;
-  const codex=mode==='codex';
-  const explicitCloud=env==='cloud'||view.temporary||view.connected;
-  const tree=env==='tree'||row?.tree;
-  let code='unknown',why='',id;
-  if(codex&&['cloud','ssh'].includes(env)){
-    code=env;why=env==='ssh'?'Codex · SSH 主机':'Codex · Cloud 环境';
-  }else if(!codex&&(chatGPT||view.cloud)&&explicitCloud){
-    code=view.connected?'linked':mode==='work'?'work':'chat';
-    why=view.connected?'工具栏显示电脑已连接':view.temporary?'临时聊天标记':'云端环境标记';
-  }else if(!codex&&(legacy||env==='work-local')){
-    code='legacy';why=legacy?'本地 Work 线程绑定':'Work Local 标记';
-    if(legacy)id=row.id;
-  }else if(chatGPT||(!codex&&view.cloud)){
-    code=mode==='work'?'work':'chat';
-    why=mode==='work'?'Work 入口':mode==='chatgpt'?'ChatGPT 入口':'ChatGPT 输入栏';
-    if(!matches.length)why+=' · 无本地线程匹配';
-    else if(matches.length>1){code='unknown';why='多个同名线程'}
-    else why+=' · 无本地 Work 绑定';
-  }else if((codex&&(env==='tree'||env==='local'))||(row&&!legacy&&(codex||origin==='Codex Desktop'||view.local))){
-    code=tree?'tree':'local';
-    why=env==='tree'?'Worktree 标记':env==='local'?'此电脑环境':tree?'本地工作树目录':'本机 Codex 线程匹配';
-    if(row&&!legacy)id=row.id;
-    if(matches.length>1)why+=' · 同名未关联';
-  }else if(matches.length>1)why='多个同名线程';
-  else why=codex?'Codex · 环境未显示':'未读取到入口或环境';
+
+function result(view,code,{id,ref,why,source='none',work=false,host,route,local=false}={}){
   const [short,label,history,run]=profiles[code];
-  const chat={code,short:view.temporary?'临时':short,label,history:view.temporary?'临时聊天':history,run,why,
-    mode:view.instant?'Instant':view.thinking?'Thinking':null,permission:!!view.permission};
-  const kind=id?'local':code==='unknown'?'unknown':['legacy','local','tree'].includes(code)?'unlinked':code==='ssh'?'remote':'cloud';
-  const stamp=createHash('sha256').update(JSON.stringify([title,code,view.temporary])).digest('hex').slice(0,16);
-  return {id:id||kind+'-'+stamp,kind,chat};
+  const temporary=view.temporary&&['chat','work','linked'].includes(code);
+  const chat={code,short:temporary?'ChatGPT 临时':short,label,history:temporary?'临时聊天':history,run,
+    why:why||'等待会话标识',source,host,route,work,
+    mode:[work?'Work':null,view.instant?'Instant':view.thinking?'Thinking':null].filter(Boolean).join(' · ')||null};
+  const kind=local?'local':code==='unknown'?'unknown':['legacy','local','tree'].includes(code)?'unlinked':
+    ['remote','ssh'].includes(code)?'remote':'cloud';
+  // Only verified local IDs can reach the rollout reader and actions.
+  const hash=createHash('sha256').update(JSON.stringify([id||ref||view.title,code,temporary])).digest('hex').slice(0,20);
+  return {id:local?id:kind+'-'+hash,kind,chat};
+}
+
+// The UI is useful for layout and secondary indicators. Account history, the
+// current navigation target and its host determine the conversation family.
+export function resolveSurface(view,rows=[],route=null,meta={}){
+  const title=view.title?.trim();
+  const id=meta.id||route?.ref;
+  const unknown=why=>result(view,'unknown',{ref:route?.ref,why});
+  if(meta.unresolved)return unknown('等待客户端绑定会话 ID');
+  if(route?.family==='other')return unknown('当前页面无会话路由');
+  if(route?.family==='ambiguous')return unknown('多个窗口 · 等待定位');
+  const matches=rows.filter(x=>id?x.id===id:title&&(x.name===title||x.title===title));
+  const record=matches.length===1?matches[0]:null;
+  const byId=!!id&&!!route;
+  const source=byId?record?'route+catalog':'route':'title';
+  if(!byId&&!record)return unknown(matches.length>1?'同名记录 · 等待会话 ID':'等待会话路由');
+  const host=route?.host||meta.membership||record?.host;
+  const belongs=record?.host==='chatgpt';
+  const proof={id:id||record?.id,source};
+  const direct=route?.family==='thread';
+  // /local/<id>?hostId=durable is a Codex cloud task. Its prefix is a
+  // desktop renderer route, not a statement about the execution machine.
+  if((direct&&route.host==='durable')||(!route?.host&&host==='durable'&&!belongs&&route?.family!=='chatgpt')){
+    if(meta.membership==='durable')proof.source='route+host';
+    return result(view,'cloud',{...proof,host:'durable',route:route?.host==='durable'?'/local/…?hostId=durable':null,
+      why:route?.host==='durable'?(meta.membership==='durable'?'活动路由 + 主机映射':'活动路由 · 云端主机'):
+        meta.membership==='durable'?'会话 ID + 主机映射':'任务目录 · 标题匹配'});
+  }
+  if(direct&&host&&host!=='local'&&host!=='chatgpt'){
+    const ssh=record?.host==='ssh'||host.startsWith('ssh:')||view.env==='ssh';
+    return result(view,ssh?'ssh':'remote',{...proof,host:ssh?'ssh':'remote',why:'活动路由 · 远程主机'});
+  }
+  if(route?.family==='chatgpt'||belongs&&(!route?.host||host==='chatgpt')){
+    const work=belongs&&!!record.work;
+    if(byId&&!belongs)proof.source='route';
+    return result(view,view.connected?'linked':work?'work':'chat',{...proof,work,
+      host:'chatgpt',route:route?.family==='chatgpt'?'/c/…':null,
+      why:!byId?'ChatGPT 目录 · 标题匹配':belongs?'会话 ID + ChatGPT 目录':'ChatGPT 会话路由'});
+  }
+  if(matches.length>1||direct&&route.host&&record&&route.host!==record.host)return unknown('多个会话来源 · 等待主机');
+  const legacy=record?.host==='local'&&record.originator==='codex_work_desktop';
+  if(record?.host==='ssh'||record?.host==='remote'){
+    return result(view,record.host,{...proof,host:record.host,why:'远程会话目录'});
+  }
+  if(record?.host==='local'&&validId(record.id)){
+    const local=byId&&direct&&(record.source==='state'||record.inState);
+    const tree=record.tree||view.env==='tree';
+    const code=legacy?'legacy':tree?'tree':'local';
+    return result(view,code,{...proof,local,host:'local',route:direct?'/local/…':null,
+      why:!byId?'本机目录 · 标题匹配':legacy?'本机 Work 线程来源':'会话 ID + 本机线程索引'});
+  }
+  return unknown('未查到对应的主机记录');
 }
 
 export function identify(home=process.env.CODEX_HOME||join(homedir(),'.codex')){
-  let db,statement,settings,binding;
-  const find=view=>{
-    let matches=[];
-    if(view.title)try{
-      db??=new DatabaseSync(join(home,'state_5.sqlite'),{readOnly:true});
-      if(!statement){
-        const cols=new Set(db.prepare('pragma table_info(threads)').all().map(x=>x.name));
-        const fields=['id','name','title','originator','cwd'].map(k=>cols.has(k)?k:'NULL AS '+k);
-        statement=db.prepare('SELECT '+fields.join(',')+' FROM threads WHERE ('+(cols.has('name')?'name=?':'NULL=?')+' OR title=?) AND archived=0 LIMIT 2');
-      }
-      matches=statement.all(view.title,view.title);
-    }catch{db?.close();db=statement=null}
-    if(matches.length===1){
-      const row=matches[0];
-      row.tree=/[\\/]\.codex[\\/]worktrees[\\/]/i.test(row.cwd||'');
-      if(row.originator!=='Codex Desktop'||view.mode==='chatgpt'||view.mode==='work')try{
-        settings??=new DatabaseSync(join(home,'.codex-global-state.sqlite'),{readOnly:true});
-        binding??=settings.prepare("SELECT 1 FROM settings, json_each(settings.value) AS b WHERE settings.key='client-thread-bindings-v1' AND b.key LIKE 'local-chatgpt:%' AND b.value=? LIMIT 1");
-        row.work=!!binding.get(row.id);
-      }catch{settings?.close();settings=binding=null}
+  const catalog=openCatalog(home);
+  const find=(view,route=null,waiting=false)=>{
+    const meta=catalog.lookup(view,route);
+    if(waiting&&(!view.title||!meta.rows?.some(x=>x.id===meta.id&&[x.title,x.name].includes(view.title)))){
+      return result(view,'unknown',{why:'正在核对会话 ID'});
     }
-    return resolveSurface(view,matches);
+    return resolveSurface(view,meta.rows,route,meta);
   };
-  find.close=()=>{db?.close();settings?.close();db=settings=statement=binding=null};
+  find.close=()=>catalog.close();
   return find;
 }
 

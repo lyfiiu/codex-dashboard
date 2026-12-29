@@ -61,7 +61,7 @@ static class Program {
                     if(file==null||!file.Contains(@"\WindowsApps\OpenAI.Codex_",StringComparison.OrdinalIgnoreCase))continue;
                     var cli=Path.Combine(Path.GetDirectoryName(file)!,"resources","codex.exe");
                     if(!File.Exists(cli))continue;
-                    dock=new Dock(args[0],args[1],cli,p.Id,p.MainWindowHandle);dock.Start();break;
+                    dock=new Dock(args[0],args[1],cli,p.Id,p.MainWindowHandle,new DateTimeOffset(p.StartTime).ToUnixTimeMilliseconds());dock.Start();break;
                 }catch{}
             }
         };
@@ -77,7 +77,7 @@ sealed class Dock:Form {
     readonly WebView2 web=new(){Dock=DockStyle.Fill};
     readonly string data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CodexDashboard");
     Surface.Slot? slot;
-    bool ready,reading,closing,shown,wasFocused;
+    bool ready,reading,closing,shown,wasFocused,refreshPicker;
     long next,revision;
     int readMs;
     int invalidated;
@@ -99,7 +99,7 @@ sealed class Dock:Form {
     protected override CreateParams CreateParams {
         get {var p=base.CreateParams;p.ExStyle|=0x80;return p;}
     }
-    public Dock(string node,string root,string cli,int pid,IntPtr handle){
+    public Dock(string node,string root,string cli,int pid,IntPtr handle,long started){
         window=handle;desktopPid=pid;
         // Only this host process. Selection/focus and name changes wake the
         // next frame without installing a keyboard or mouse hook.
@@ -112,7 +112,8 @@ sealed class Dock:Form {
         worker.StartInfo=new ProcessStartInfo(node){
             WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
             RedirectStandardOutput=true,StandardOutputEncoding=new UTF8Encoding(false),
-            StandardInputEncoding=new UTF8Encoding(false),ArgumentList={Path.Combine(root,"bridge.mjs"),cli}
+            StandardInputEncoding=new UTF8Encoding(false),ArgumentList={Path.Combine(root,"bridge.mjs"),cli,
+                pid.ToString(System.Globalization.CultureInfo.InvariantCulture),started.ToString(System.Globalization.CultureInfo.InvariantCulture)}
         };
         timer.Tick+=Tick;
         Deactivate+=(_,_)=>Post(new{dismiss=true});
@@ -153,6 +154,7 @@ sealed class Dock:Form {
                 var o=json.RootElement;
                 if(o.TryGetProperty("html",out var html))web.NavigateToString(html.GetString());
                 else if(ready&&(!o.TryGetProperty("revision",out var r)||r.GetInt64()==revision)){
+                    if(o.TryGetProperty("switching",out _)){next=0;refreshPicker=true;visibleTokens=null;Interlocked.Exchange(ref invalidated,1);}
                     visibleTitle=o.TryGetProperty("estimateVisible",out var flag)&&flag.GetBoolean()?identity?.Title:null;
                     web.CoreWebView2.PostWebMessageAsJson(line);
                 }
@@ -246,7 +248,8 @@ sealed class Dock:Form {
             bool dark=bg.R+bg.G+bg.B<384;
             var layout=new{row.left,row.right,row.cy,dark,fill="#"+theme.ToString("X6"),row.raised,row.menuTop};
             if(!layout.Equals(lastLayout)){Post(new{layout});lastLayout=layout;}
-            if(changed||fresh){
+            if(changed||fresh||refreshPicker){
+                refreshPicker=false;
                 var a=row.identity;
                 Send(new{revision,surface=new{title=a.Title,mode=a.Mode,env=a.Env,connected=a.Connected,temporary=a.Temporary,
                     instant=a.Instant,thinking=a.Thinking,row.model,row.permission,row.cloud,visible=visibleTokens}});

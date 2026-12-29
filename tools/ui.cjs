@@ -17,11 +17,12 @@ try{
  </style><main><div data-above-composer-conversation-id="${id}"></div><div class="ComposerLayoutFooter-x"><div class="ProseMirror" contenteditable="true">向 Codex 提问</div><footer><button>＋　默认权限 ⌄</button><div class="right"><button>GPT-6.3 Astra ⌄</button><button>↑</button></div></footer></div></main>`);
  await p.evaluate(install);
  const {display,usage}=await import(base+'/codex/session.mjs');
+ const {resolveSurface}=await import(base+'/codex/surface.mjs');
  const now=Date.now();
  const s=display({requested:'gpt-6.3-astra',reported:'gpt-6.3-astra',provider:'openai',effort:'high',total:usage({input_tokens:1234000,cached_input_tokens:1123400,output_tokens:30580}),last:usage({input_tokens:149500,output_tokens:700,cached_input_tokens:142290}),turn:46338,ttft:1568,capacity:258400,tps:93.2,generation:true,limits:[{used:43,end:now+15806000,minutes:300},{used:37,end:now+320000000,minutes:10080}],limitAt:now,calls:22,compactions:2,compactedAt:now-3180000,beforeCompact:244982,afterCompact:30652,composition:{system:13000,user:4200,assistant:32000,tools:86000,other:15000},trend:[82,70,73,91,96,88,65,62,74,76,88,91,70,78,99,96,94,90,87,93.2].map((v,i)=>({speed:v,cache:.5+v/200}))});
  const h={sessions:71,all:{input:36000000,cached:31000000,output:2650000,total:38650000,usd:158.4},current:{usd:2.56},today:{total:3752832,usd:13.25},week:{total:15633465,usd:71.3},models:[{model:'gpt-6.3-astra',total:27410000},{model:'gpt-6.2-sol',total:11240000}],days:[10,34,22,54,70,96,74,25,50,94,85,56,37,82].map((n,i)=>({date:'2026-12-'+(14+i),total:n*40000,usd:n*.21})),rates:{input:8,cached:.4,output:40,source:'OpenAI Standard'},windows:s.limits.map(w=>({...w,samples:34,perHour:16.5,at:now,eta:now+12436000}))};
  h.evidence={model:s.model,calls:162,threads:8,matched:162,mismatches:0,at:now};h.style={model:s.model,n:26,rank:.31};h.windows[0].threads=8;
- s.chat={code:'local',short:'本地',label:'Codex Local',history:'本机线程',run:'当前项目目录',why:'本机 Codex 线程匹配'};
+ s.chat=resolveSurface({},[{id,host:'local',source:'state'}],{family:'thread',ref:id}).chat;
  h.retention={model:s.model,n:235,threads:8,typical:2450000,longest:5910000,at:now,
   bins:[['<1 分',120,120],['1–5 分',69,68],['5–15 分',22,22],['15–30 分',10,9],['30–60 分',8,6],['1–6 时',6,1]].map(([label,n,hits])=>({label,n,hits}))};
  const activation={enabled:true,canArm:false,end:h.windows[0].end,model:s.model,message:''};
@@ -78,7 +79,7 @@ try{
    root.append(preview);
    const label=document.createElement('div');
    label.style.cssText='position:fixed;top:23px;left:45px;right:45px;display:flex;justify-content:space-between;align-items:baseline;font-size:18px;font-weight:600;letter-spacing:-.3px';
-   label.textContent='Codex Dashboard  3.1';
+   label.textContent='Codex Dashboard  3.2';
    const info=document.createElement('span');info.style.cssText='font-size:12px;color:#a1a1a1;font-weight:400';
    info.textContent='独立面板预览    ·    示例数据';label.append(info);
    preview.append(label);
@@ -90,6 +91,48 @@ try{
    document.getElementById('codex-antigrative-dashboard').shadowRoot.getElementById('sample').remove();
    document.querySelector('main').removeAttribute('style');
  });
+ // Compare the two chat services and a local thread, with synthetic records.
+ await p.setViewportSize({width:1120,height:578});
+ const profiles=[
+   resolveSurface({},[{id,host:'chatgpt',work:true}],{family:'chatgpt',ref:id}).chat,
+   resolveSurface({},[],{family:'thread',ref:id,host:'durable'},{membership:'durable'}).chat,
+   s.chat
+ ];
+ await p.evaluate(({id,profiles,s,h})=>{
+   const root=document.getElementById('codex-antigrative-dashboard').shadowRoot;
+   const samples=document.createElement('div');samples.id='comparisons';
+   const title=document.createElement('div');
+   title.textContent='Codex Dashboard   /   聊天种类';
+   title.style.cssText='position:fixed;top:32px;left:44px;font-size:19px;letter-spacing:-.4px;font-weight:600';
+   const tag=document.createElement('div');
+   tag.textContent='3.2    ·    示例数据';
+   tag.style.cssText='position:fixed;top:40px;right:44px;color:#aaa;font-size:12px';
+   samples.append(title,tag);
+   for(const [i,chat] of profiles.entries()){
+     const api=window.__codexAntigrativePulse;
+     api.update(id,{...s,chat,kind:i===2?'local':'cloud',visible:[1542,860][i]},h);
+     const button=root.querySelector('[data-id=kind]');
+     button.click();
+     const card=root.getElementById('panel-kind').cloneNode(true);
+     card.removeAttribute('id');card.hidden=false;
+     card.style.cssText='top:96px;left:'+(44+i*352)+'px;bottom:auto';
+     card.querySelector('.exit').remove();
+     card.querySelector('details').open=false;
+     const chip=button.cloneNode(true);
+     chip.style.cssText='position:fixed;bottom:28px;left:'+(44+i*352)+'px;padding-inline:10px;pointer-events:none';
+     samples.append(card,chip);api.dismiss();
+   }
+   root.append(samples);
+   document.querySelector('main').hidden=true;
+   root.querySelector('.strip').hidden=true;
+ },{id,profiles,s,h});
+ await p.waitForTimeout(240);
+ await p.screenshot({path:'ui-results/routes.png'});
+ await p.evaluate(()=>{
+   document.getElementById('codex-antigrative-dashboard').shadowRoot.getElementById('comparisons').remove();
+   document.querySelector('main').hidden=false;
+ });
+ await update();
  for(const width of [860,600,440,375,300]){
    await p.setViewportSize({width,height:630});await p.waitForTimeout(140);
    const r=await bar.boundingBox(),first=await p.locator('footer button').first().boundingBox(),last=await p.locator('footer .right').boundingBox();

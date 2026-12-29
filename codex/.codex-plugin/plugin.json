@@ -1,6 +1,6 @@
 {
   "name": "codex-dashboard",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "Windows 桌面输入栏用量、聊天种类、缓存保留预测和同模型指纹。",
   "author": {"name": "Codex Dashboard contributors"},
   "homepage": "https://github.com/lyfiiu/codex-dashboard",
@@ -8,8 +8,8 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Codex Dashboard",
-    "shortDescription": "本地与云端聊天的用量面板",
-    "longDescription": "Windows 本地组件通过辅助功能定位输入栏，显示模型记录、Token、历史和订阅额度。可选开启每次 5h 重置后自动激活及本轮自定义续跑。需运行安装包中的 Install.cmd 安装桌面组件。",
+    "shortDescription": "区分 ChatGPT 云端、Codex Cloud 和本机线程",
+    "longDescription": "Windows 组件按活动会话 ID、主机和线程目录识别聊天，在输入栏显示模型记录、Token、历史和订阅额度。可选开启每次 5h 重置后自动激活及本轮自定义续跑。需运行安装包中的 Install.cmd 安装桌面组件。",
     "developerName": "Codex Dashboard contributors",
     "category": "Productivity",
     "defaultPrompt": ["检查 Codex Dashboard 是否正在运行"]

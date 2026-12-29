@@ -5,6 +5,7 @@ import {createInterface} from 'node:readline';
 import {once} from 'node:events';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
+import {appendFileSync} from 'node:fs';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
@@ -21,7 +22,14 @@ test('rapid local/cloud switches discard an in-flight read and display the last 
   const meta={type:'session_meta',payload:{id,model_provider:'openai'}};
   const header={type:'turn_context',payload:{model}};
   await writeFile(join(dir,'rollout-fixture-'+id+'.jsonl'),[meta,header].map(e=>JSON.stringify(e)+'\n').join('')+'{}\n'.repeat(3000));
-  const child=spawn(process.execPath,[fileURLToPath(new URL('../bridge.mjs',import.meta.url)),join(root,'no-real-cli')],{
+  const pid='32001',started=String(Date.now()-30000);
+  const logDir=join(root,'Packages','OpenAI.Codex_2p2nqsd0c76g0','LocalCache','Local','Codex','Logs',...new Date().toISOString().slice(0,10).split('-'));
+  await mkdir(logDir,{recursive:true});
+  const log=join(logDir,'codex-desktop-'+id+'-'+pid+'-t0-i1-010101-0.log');
+  const cloudId='62788111-1999-8444-8123-adcd11111111';
+  const navigate=path=>appendFileSync(log,new Date().toISOString()+' info [electron-message-handler] IAB_LIFECYCLE received browser sidebar owner sync browserTabId=null conversationId='+id+' originWebContentsId=1 ownerRoutePath='+path+' windowId=1\n');
+  navigate('/local/'+id);
+  const child=spawn(process.execPath,[fileURLToPath(new URL('../bridge.mjs',import.meta.url)),join(root,'no-real-cli'),pid,started],{
     windowsHide:true,env:{...process.env,LOCALAPPDATA:root,CODEX_HOME:root},stdio:['pipe','pipe','ignore']
   });
   const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
@@ -34,8 +42,15 @@ test('rapid local/cloud switches discard an in-flight read and display the last 
   const local={title:'A',mode:'codex',model},cloud={title:'B',mode:'chatgpt',permission:true,model:'gpt-6-sol'};
   const message=(revision,surface)=>JSON.stringify({revision,surface})+'\n';
   const start=performance.now();
-  child.stdin.write(message(1,local)+message(2,cloud));
-  const switched=await receive();
+  child.stdin.write(message(1,local));
+  navigate('/g/g-p-example/c/'+cloudId);
+  child.stdin.write(message(2,cloud));
+  const forRevision=async n=>{
+    let r;
+    do{r=await receive()}while(!r.update||r.revision<n);
+    return r;
+  };
+  const switched=await forRevision(2);
   assert.equal(switched.revision,2);assert.equal(switched.estimateVisible,true);
   assert.equal(switched.update[1].chat.code,'chat');
   assert.equal(switched.update[1].model,cloud.model);
@@ -43,13 +58,34 @@ test('rapid local/cloud switches discard an in-flight read and display the last 
   const elapsed=[];
   for(let i=3;i<=22;i++){
     const before=performance.now();
+    navigate(i%2?'/local/'+id:'/c/'+cloudId);
     child.stdin.write(message(i,i%2?local:cloud));
-    let current;do{current=await receive()}while(current.revision<i);
+    const current=await forRevision(i);
     assert.equal(current.update[1].chat.code,i%2?'local':'chat');
     assert.equal(current.estimateVisible,i%2===0);
     assert.equal(current.update[1].model,i%2?model:cloud.model);
     elapsed.push(performance.now()-before);
   }
+  // Identical headings and identical editors: the route alone must switch the panel.
+  navigate('/local/'+cloudId+'?hostId=durable');
+  let next;
+  do{next=await forRevision(22)}while(next.update[1]?.chat.code!=='cloud');
+  assert.equal(next.update[1].chat.host,'durable');
+  assert.equal(next.update[1].chat.short,'Codex Cloud');
+  // A route-only switch must clear the previous picker's model.
+  assert.equal(next.update[1].model,null);
+  child.stdin.write(message(23,{...cloud,title:'D'}));
+  const fresh=await forRevision(23);
+  assert.equal(fresh.update[1].chat.short,'Codex Cloud');
+  assert.equal(fresh.update[1].model,cloud.model);
+  // The UI can also arrive first, even within the same second.
+  child.stdin.write(message(24,local));
+  const pending=await forRevision(24);
+  assert.equal(pending.update[1].kind,'unknown');
+  navigate('/local/'+id);
+  do{next=await forRevision(24)}while(next.update[1]?.chat.code!=='local');
+  assert.equal(next.update[0],id);
+  assert.equal(next.update[1].model,model);
   elapsed.sort((a,b)=>a-b);
   t.diagnostic('Fixture bridge only, 20 switches, median '+elapsed[10].toFixed(2)+' ms, max '+elapsed[19].toFixed(2)+' ms');
 });

@@ -10,35 +10,37 @@ import {History} from '../history.mjs';
 const id='019a1000-1111-7111-8111-aaaaaaaaaaaa',other=id.replace('aaaa','cccc');
 const now=1800000000000,model='gpt-6.3-astra',provider='openai',owner='acct',user='usr';
 const title='demo';
-const row={id,name:title,originator:'Codex Desktop'};
-const route=(v,rows=[])=>resolveSurface({title,model,...v},rows);
-test('ChatGPT with a permission picker remains cloud, even with a colliding Codex title',()=>{
+const row={id,name:title,originator:'Codex Desktop',host:'local',source:'state'};
+const local={ref:id,family:'thread'},chat={ref:other,family:'chatgpt'};
+const route=(v,rows=[],nav=null)=>resolveSurface({title,model,...v},rows,nav);
+test('a ChatGPT route beats a permission picker or a colliding local title',()=>{
   for(const rows of [[],[row]]){
-    const s=route({mode:'chatgpt',permission:true},rows);
+    const s=route({mode:'chatgpt',permission:true},rows,chat);
     assert.equal(s.chat.code,'chat');assert.equal(s.kind,'cloud');assert.notEqual(s.id,id);
   }
   assert.equal(route({permission:true}).chat.code,'unknown');
-  const instant=route({mode:'chatgpt',instant:true,cloud:true});
+  const instant=route({mode:'chatgpt',instant:true,cloud:true},[],chat);
   assert.equal(instant.chat.mode,'Instant');assert.equal(instant.kind,'cloud');
-  assert.equal(route({mode:'chatgpt',temporary:true}).chat.short,'临时');
+  assert.equal(route({mode:'chatgpt',temporary:true},[],chat).chat.short,'ChatGPT 临时');
 });
-test('the shared ChatGPT placeholder does not override a local Codex thread',()=>{
+test('the shared placeholder never determines a thread identity or enables actions',()=>{
   const editor={mode:'chat-hint',permission:true};
-  assert.equal(route(editor,[row]).id,id);
+  assert.equal(route(editor,[row],local).id,id);
+  assert.equal(route(editor,[row]).kind,'unlinked');
   assert.equal(route(editor,[row]).chat.code,'local');
-  assert.equal(route(editor).chat.code,'chat');
-  assert.equal(route(editor,[{...row,work:true}]).chat.code,'legacy');
+  assert.equal(route(editor).chat.code,'unknown');
+  assert.equal(route(editor,[{...row,work:true}],local).chat.code,'local');
 });
 test('storage, connected tools and Codex project environments classify independently',()=>{
   const work={...row,originator:'codex_work_desktop'};
-  assert.equal(route({mode:'work'}).chat.code,'work');
-  assert.equal(route({mode:'chatgpt',connected:true},[work]).chat.code,'linked');
-  assert.equal(route({mode:'chatgpt'},[work]).chat.code,'legacy');
-  assert.equal(route({mode:'work',env:'work-local'}).kind,'unlinked');
-  assert.equal(route({mode:'codex'},[row]).chat.code,'local');
-  assert.equal(route({mode:'codex'},[{...row,tree:true}]).chat.code,'tree');
-  for(const env of ['cloud','ssh']){
-    const result=route({mode:'codex',env},[row]);
+  assert.equal(route({mode:'work'},[{id:other,host:'chatgpt',work:true}],chat).chat.code,'work');
+  assert.equal(route({mode:'chatgpt',connected:true},[work],chat).chat.code,'linked');
+  assert.equal(route({mode:'chatgpt'},[work],local).chat.code,'legacy');
+  assert.equal(route({mode:'work',env:'work-local'}).kind,'unknown');
+  assert.equal(route({mode:'codex'},[row],local).chat.code,'local');
+  assert.equal(route({mode:'codex'},[{...row,tree:true}],local).chat.code,'tree');
+  for(const [env,host] of [['cloud','durable'],['ssh','ssh:demo']]){
+    const result=route({mode:'chatgpt',env:'local'},[row],{...local,host});
     assert.equal(result.chat.code,env);assert.notEqual(result.id,id);
   }
   assert.equal(route({mode:'codex'},[row,{...row,id:other}]).kind,'unknown');
@@ -49,16 +51,17 @@ async function fake(t){
   t.after(()=>rm(dir,{recursive:true,force:true}));
   return dir;
 }
-test('a bound local Work conversation is recognized on older indexes without originator',async t=>{
+test('a client binding is only an alias and never proves local Work',async t=>{
   const dir=await fake(t);
   const db=new DatabaseSync(join(dir,'state_5.sqlite'));
   db.exec('CREATE TABLE threads (id, title, archived)');
   db.prepare('insert into threads values(?,?,0)').run(id,title);db.close();
   const store=new DatabaseSync(join(dir,'.codex-global-state.sqlite'));
   store.exec('CREATE TABLE settings (key,value)');
-  store.prepare('insert into settings values(?,?)').run('client-thread-bindings-v1',JSON.stringify({'local-chatgpt:abc':id}));store.close();
-  const find=identify(dir),result=find({title,mode:'chatgpt'});find.close();
-  assert.equal(result.chat.code,'legacy');assert.equal(result.id,id);
+  const ref='local-chatgpt:'+other;
+  store.prepare('insert into settings values(?,?)').run('client-thread-bindings-v1',JSON.stringify({[ref]:id}));store.close();
+  const find=identify(dir),result=find({title,mode:'chatgpt'},{family:'chatgpt',ref});find.close();
+  assert.equal(result.chat.code,'chat');assert.notEqual(result.id,id);
 });
 test('policy, server expiry and historical prefix reuse are distinct signals',()=>{
   const at=now+60000;

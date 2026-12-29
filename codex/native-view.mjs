@@ -8,18 +8,29 @@ function attach(){
   window.codexDock={
     send:ask=>post({ask}),
     setup(api,strip,root,layout){
-      let last='',frame;
+      let last='',frame=null,pending='';
       const d=()=>window.devicePixelRatio;
       function clip(){
         frame=null;
-        const regions=[strip,root.querySelector('.menu:not([hidden])')].filter(el=>el&&!el.hidden).map(el=>{
-          const b=el.getBoundingClientRect();
-          return [b.left,b.top,b.width,b.height,el===strip?7:16].map(n=>Math.round(n*d()));
+        const menu=root.querySelector('.menu:not([hidden])');
+        const regions=[strip,menu].filter(el=>el&&!el.hidden).map(el=>{
+          const b=el.getBoundingClientRect(),scale=d();
+          // Round edges inward as a pair. Rounding y and height separately
+          // could expose a device pixel of the WebView at 125% or 150%.
+          const left=Math.ceil(b.left*scale),top=Math.ceil(b.top*scale);
+          return [left,top,Math.floor(b.right*scale)-left,Math.floor(b.bottom*scale)-top,
+            Math.round((el===strip?7:16)*scale)];
         });
         const key=JSON.stringify(regions);
+        // Reveal a newly opened menu only after the WebView had a paint at
+        // its final bounds. No timers, stale callbacks or moving clip edges.
+        if(menu&&key!==last&&key!==pending){
+          pending=key;queue();return;
+        }
+        pending='';
         if(key!==last){post({regions});last=key}
       }
-      function queue(){if(!frame)frame=requestAnimationFrame(clip)}
+      function queue(){if(frame===null)frame=requestAnimationFrame(clip)}
       const resize=new ResizeObserver(queue);
       for(const el of root.querySelectorAll('.strip,.menu'))resize.observe(el);
       new MutationObserver(queue).observe(root,{subtree:true,attributes:true,attributeFilter:['hidden','style']});
@@ -37,7 +48,7 @@ function attach(){
           this.id=data.update[0];api.poll();api.update(...data.update);
           post({rendered:api.inspect()});
         }
-        clip();queue();
+        queue();
       });
       post({ready:true});
     }

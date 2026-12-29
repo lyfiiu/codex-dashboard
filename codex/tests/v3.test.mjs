@@ -122,11 +122,12 @@ test('an edited message goes into the native confirmation and the bound turn wit
   assert.deepEqual(seen,[text,text,text]);assert.equal(resumeText(),'继续');
   for(const value of [' ','a'.repeat(1601),'a\0b',null])assert.equal(resumeText(value),null);
 });
-test('UI surface resolution never guesses the local chat by recency or a duplicate name',()=>{
-  const view={local:true,title:'demo',model:'gpt-6-sol'},rows=[{id,name:'demo'}];
-  assert.equal(resolveSurface(view,rows).id,id);
+test('an exact thread ID is required for local actions, even with a unique title',()=>{
+  const view={local:true,title:'demo',model:'gpt-6-sol'},rows=[{id,name:'demo',host:'local',source:'state'}];
+  assert.equal(resolveSurface(view,rows,{family:'thread',ref:id}).id,id);
+  assert.equal(resolveSurface(view,rows).kind,'unlinked');
   assert.equal(resolveSurface(view,[...rows,{id:other,name:'demo'}]).kind,'unknown');
-  assert.equal(resolveSurface({...view,local:false,cloud:true},rows).kind,'cloud');
+  assert.equal(resolveSurface({...view,local:false,cloud:true},rows,{family:'chatgpt',ref:other}).kind,'cloud');
   assert.equal(resolveSurface({...view,local:false},[]).kind,'unknown');
   assert.equal(resolveSurface(view,[]).kind,'unknown');
 });

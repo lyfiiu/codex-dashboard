@@ -144,7 +144,8 @@ module.exports=function makeDashboardViews(doc){
     big(p,type,info.mode||'');
     row(p,'会话位置',info.history||(remote?'待识别':'本机线程'),'blue');
     row(p,'任务环境',info.run||(remote?'待识别':'当前项目目录'),'teal');
-    if(info.permission&&s.kind==='cloud'&&info.code!=='linked')row(p,'电脑连接','仅显示权限菜单');
+    if(info.host)row(p,'主机类型',info.host);
+    if(info.route)row(p,'活动路由',info.route);
     row(p,'识别依据',info.why||(remote?'当前窗口':'本机线程匹配'));
     row(p,'模型选择',s.model||info.mode);
     row(p,'统计来源',remote?'当前窗口与账号额度':'本机会话记录');
@@ -153,13 +154,13 @@ module.exports=function makeDashboardViews(doc){
     const details=make(p,'details','guide');
     make(details,'summary','','8 种常见场景与判断方式');
     const items=[
-      ['chat','ChatGPT 云端','普通聊天与新版任务共用一个入口'],
-      ['work','Work 云端','独立 Work 入口，云端运行与同步'],
+      ['chat','ChatGPT 云端','ChatGPT 会话目录，历史可同步'],
+      ['work','云端 Work','ChatGPT 云端的 Work 会话'],
       ['linked','云端 + 电脑','连接标记，可用获准的本机工具'],
-      ['legacy','Work 本地','本地 Work 绑定，历史留在电脑'],
-      ['local','Codex Local','此电脑，在项目目录工作'],
+      ['legacy','Work 本地','本机 Work 线程，历史留在电脑'],
+      ['local','Codex Local','本机线程，在项目目录工作'],
       ['tree','Worktree','此电脑，在独立工作树修改'],
-      ['cloud','Codex Cloud','Cloud 环境，独立云端任务'],
+      ['cloud','Codex Cloud','durable 主机，独立云端任务'],
       ['ssh','Codex SSH','SSH 主机，远程目录执行']
     ];
     for(const [code,label,text] of items){
