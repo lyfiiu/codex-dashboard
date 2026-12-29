@@ -35,6 +35,11 @@ function attach(){
       for(const el of root.querySelectorAll('.strip,.menu'))resize.observe(el);
       new MutationObserver(queue).observe(root,{subtree:true,attributes:true,attributeFilter:['hidden','style']});
       window.chrome.webview.addEventListener('message',({data})=>{
+        if(data.wake){
+          if(frame!==null)cancelAnimationFrame(frame);
+          last='';pending='';frame=null;
+          api.wake();
+        }
         if(data.dismiss)api.dismiss();
         if(data.switching){this.id=null;api.poll();api.update(null,null)}
         if(data.layout){
@@ -46,7 +51,7 @@ function attach(){
         }
         if(data.update){
           this.id=data.update[0];api.poll();api.update(...data.update);
-          post({rendered:api.inspect()});
+          post({rendered:{...api.inspect(),mounted:strip.isConnected}});
         }
         // A hidden WebView can suspend animation frames. Bootstrap the
         // toolbar synchronously so the host can show its first region.

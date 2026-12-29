@@ -41,13 +41,25 @@ test('resume opt-in consumed once and discarded after a turn change',async()=>{
   let actions=[];
   const control={tick({action}){if(action)actions.push(action);return {canArm:true}}};
   const a=new Actions('unused',control,async()=>true);
-  a.tick(id,state,sample,{...job,what:'arm'});
+  a.tick(id,state,sample,{...job,what:'arm',composer:{ok:true,text:''}});
   await next();
   a.tick(id,{...state,turnId:'changed'},sample);assert.deepEqual(actions,[]);
-  a.tick(id,state,sample,{...job,what:'arm'});await next();
+  a.tick(id,state,sample,{...job,what:'arm',composer:{ok:true,text:''}});await next();
   a.tick(id,state,sample);a.tick(id,state,sample);assert.deepEqual(actions,['arm']);
 });
 
+test('only host-captured drafts are eligible, and empty is distinct from unavailable',async()=>{
+  const confirmed=[];
+  const a=new Actions('unused',fake,async(...args)=>{confirmed.push(args[3]);return false});
+  for(const composer of [undefined,{ok:false},{ok:true,text:'a'.repeat(1601)},{ok:true,text:null}]){
+    const response=a.tick(id,state,sample,{...job,what:'arm',text:'renderer',composer});
+    assert.match(response.resume.message,/聊天栏|1,600/);
+  }
+  assert.deepEqual(confirmed,[]);
+  a.tick(id,state,sample,{...job,what:'arm',composer:{ok:true,text:''}});await next();
+  a.tick(id,state,{...sample,kind:'cloud'},{...job,what:'arm',composer:{ok:true,text:'cloud'}});await next();
+  assert.deepEqual(confirmed,['继续']);
+});
 test('session observes compactions exactly once and forgets old weights',()=>{
   const s={};
   const at='2026-07-02T14:00:00Z';

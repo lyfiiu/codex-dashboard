@@ -11,7 +11,7 @@ function confirm(kind,model,provider,content=''){
   const script=`$ErrorActionPreference='Stop'
     Add-Type -AssemblyName System.Windows.Forms
     $message=if($env:PULSE_ACTION -eq 'arm'){
-      '仅限本轮因 5h 额度耗尽失败并确认恢复后，自动向原会话发送一次以下内容。将消耗额度并沿用原任务权限。'+[Environment]::NewLine+[Environment]::NewLine+$env:PULSE_BODY
+      '锁定以下文字。仅本轮 5h 耗尽并恢复后向原会话发送一次，沿用当前权限并消耗额度。之后编辑聊天栏不会更改预约，也不会清除草稿。'+[Environment]::NewLine+[Environment]::NewLine+$env:PULSE_BODY
     }elseif($env:PULSE_ACTION -eq 'activate'){
       "开启长期自动激活？每次 5h 重置并确认额度恢复后，用 $env:PULSE_MODEL 自动采样一次。每次消耗额度，跨重启生效，直到你在 5h 面板关闭。"
     }else{
@@ -101,9 +101,13 @@ export class Actions {
     if(what==='activate'&&this.activation?.canArm(plan,account)&&free()){
       this.pendingKey=key;void this.requestActivation(turn,plan,account);
     }
-    if(what==='arm'&&resume.canArm&&!this.pending&&!this.busy){
-      const text=resumeText(ask.text);
-      if(!text)this.notice={turn,message:'请填写 1 至 1600 个字符'};
+    if(what==='arm'&&s?.kind==='local'&&resume.canArm&&!this.pending&&!this.busy){
+      // Only the host supplies text from the verified native composer on opt-in.
+      const field=ask.composer;
+      const captured=field?.ok===true&&typeof field.text==='string';
+      const text=captured?resumeText(field.text.trim()?field.text:'继续'):null;
+      if(!captured)this.notice={turn,message:field?.error==='long'?'续跑内容最多 1,600 个字符':'未读取到聊天栏，请重新开启'};
+      else if(!text)this.notice={turn,message:'续跑内容最多 1,600 个字符'};
       else{this.pendingKey=key;this.notice=null;void this.requestArm(turn,s,text)}
     }
     if(what==='probe'&&(!s.kind||s.kind==='local')&&!this.busy&&!this.pending&&s.model&&s.provider&&!s.reading)void this.startProbe(key,s,turn);

@@ -152,8 +152,9 @@ module.exports=function makeDashboardViews(doc){
     if(remote)row(p,'可见文字估算',finite(s.visible)?'≈ '+count(s.visible)+' Token':'—');
     else row(p,'本轮状态',s.running?'执行中':'等待输入');
     const details=make(p,'details','guide');
-    make(details,'summary','','8 种常见场景与判断方式');
+    make(details,'summary','','9 种常见场景与判断方式');
     const items=[
+      ['dot','Dot','独立主对话，可管理多个任务'],
       ['chat','ChatGPT 云端','ChatGPT 会话目录，历史可同步'],
       ['work','云端 Work','ChatGPT 云端的 Work 会话'],
       ['linked','云端 + 电脑','连接标记，可用获准的本机工具'],
@@ -192,7 +193,7 @@ module.exports=function makeDashboardViews(doc){
       make(item,'span','',b.label);
       rail(item,b.hits/b.n,b.hits/b.n>=.5?'teal':'gold');
       make(item,'span','',b.hits+'/'+b.n);
-      make(item,'b','',Math.round(100*b.hits/b.n)+'%');
+      make(item,'b','',b.hits<b.n&&b.hits/b.n>=.995?'<100%':Math.round(100*b.hits/b.n)+'%');
     }
     note(p,'复用按命中上次输入的一半以上统计');
   }
@@ -391,19 +392,14 @@ module.exports=function makeDashboardViews(doc){
         if(activation?.message)note(p,activation.message);
         if(remote)return;
         section(p,'本轮任务续跑');
-        const draft=make(p,'textarea','draft');
-        draft.placeholder='额度恢复后发送的内容';draft.rows=2;draft.maxLength=1600;
-        draft.setAttribute('aria-label','自动继续消息');
-        draft.value=resume?.text??data.draft??'继续';
-        draft.disabled=!!resume?.enabled;
-        draft.oninput=()=>action('draft',draft.value);
-        draft.onfocus=()=>action('focus');
+        const locked=resume?.draftChars?('已锁定聊天栏内容 · '+count(resume.draftChars)+' 字'):'已锁定「继续」';
+        note(p,resume?.enabled?locked:'先在聊天栏输入续跑内容，留空发送「继续」','resume-hint');
         const button=make(p,'button','toggle');
         button.setAttribute('role','switch');button.setAttribute('aria-checked',resume?.enabled?'true':'false');
         make(button,'span','','本轮耗尽后自动继续一次');make(button,'i','switch');
         button.disabled=!resume?.enabled&&!resume?.canArm;
-        button.onclick=e=>{if(e.isTrusted&&!button.disabled){button.disabled=true;action(resume?.enabled?'cancel':'arm',draft.value)}};
-        if(resume?.message&&(resume.enabled||!resume.canArm||resume.phase!=='off'))note(p,resume.message);
+        button.onclick=e=>{if(e.isTrusted&&!button.disabled){button.disabled=true;action(resume?.enabled?'cancel':'arm')}};
+        if(resume?.message)note(p,resume.message);
       }
     }
   }

@@ -5,6 +5,7 @@ import {validId} from './session.mjs';
 import {openCatalog} from './catalog.mjs';
 
 const profiles={
+  dot:['Dot','Dot','Dot 主对话','Dot 任务与工具'],
   chat:['ChatGPT 云端','ChatGPT 云端','ChatGPT 历史同步','按任务使用云端工具'],
   work:['ChatGPT 云端','ChatGPT 云端','ChatGPT 历史同步','Work 云端任务'],
   linked:['ChatGPT 云端','ChatGPT 云端','ChatGPT 历史同步','可调用已连接的电脑'],
@@ -36,6 +37,7 @@ export function resolveSurface(view,rows=[],route=null,meta={}){
   const title=view.title?.trim();
   const id=meta.id||route?.ref;
   const unknown=why=>result(view,'unknown',{ref:route?.ref,why});
+  if(route?.family==='dot')return result(view,'dot',{ref:route.ref,host:'dot',route:'/dots/…',source:'route',why:'Dot 主对话路由'});
   if(meta.unresolved)return unknown('等待客户端绑定会话 ID');
   if(route?.family==='other')return unknown('当前页面无会话路由');
   if(route?.family==='ambiguous')return unknown('多个窗口 · 等待定位');
@@ -85,11 +87,19 @@ export function resolveSurface(view,rows=[],route=null,meta={}){
 export function identify(home=process.env.CODEX_HOME||join(homedir(),'.codex')){
   const catalog=openCatalog(home);
   const find=(view,route=null,waiting=false)=>{
+    if(route?.family==='dot')return resolveSurface(view,[],route);
     const meta=catalog.lookup(view,route);
-    if(waiting&&(!view.title||!meta.rows?.some(x=>x.id===meta.id&&[x.title,x.name].includes(view.title)))){
+    if(waiting&&!view.compact&&(!view.title||!meta.rows?.some(x=>x.id===meta.id&&[x.title,x.name].includes(view.title)))){
       return result(view,'unknown',{why:'正在核对会话 ID'});
     }
     return resolveSurface(view,meta.rows,route,meta);
+  };
+  // A document tab or a truncated title is not a new conversation. If a
+  // different indexed chat actually owns the heading, keep waiting for its ID.
+  find.conflicts=(view,route)=>{
+    if(!view.title||view.compact||!route?.ref)return false;
+    const {id}=catalog.lookup(view,route);
+    return catalog.lookup(view,null).rows?.some(x=>x.id!==id)??false;
   };
   find.close=()=>catalog.close();
   return find;

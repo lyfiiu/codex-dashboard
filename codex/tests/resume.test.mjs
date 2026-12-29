@@ -117,6 +117,17 @@ test('background watch stays bound to original thread; cancellation and new turn
     assert.deepEqual(ctl.sent,[]);
   }
 });
+test('a confirmed composer snapshot dispatches once after recovery even with another chat open',async t=>{
+  const text='继续原任务\n保留当前修改';
+  const sent=[],state={...blocked,limits:[{minutes:300,used:100,end:now+4000}]};
+  const {ctl,advance}=await setup(t,{backgroundReader:()=>({read:async()=>true,state}),send:async(...args)=>sent.push(args)});
+  const armed=ctl.tick({id,state,action:'arm',text});
+  assert.equal(armed.draftChars,Array.from(text).length);
+  assert.equal(armed.text,undefined);
+  await wait(1);assert.equal(sent.length,0);advance(5000);
+  ctl.tick({id:other,text:'new unrelated draft'});await until(()=>sent.length===1);
+  ctl.tick({id,state});assert.deepEqual(sent,[[id,text]]);
+});
 test('uncertain send and concurrent helpers cannot retry the same failure',async t=>{
   let attempts=0;
   const {tick,build}=await setup(t,{send:async()=>{attempts++;throw Error('CLI timeout')}});

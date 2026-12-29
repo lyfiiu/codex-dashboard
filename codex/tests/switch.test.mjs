@@ -86,6 +86,18 @@ test('rapid local/cloud switches discard an in-flight read and display the last 
   do{next=await forRevision(24)}while(next.update[1]?.chat.code!=='local');
   assert.equal(next.update[0],id);
   assert.equal(next.update[1].model,model);
+  child.stdin.write(message(25,{...local,title:'pages.pdf',compact:true}));
+  assert.equal((await forRevision(25)).update[0],id);
+  child.stdin.write(message(26,{...local,title:'slides.pdf'}));
+  do{next=await forRevision(26)}while(next.update[1]?.kind==='unknown');
+  assert.equal(next.update[0],id);
+  const dot='/dots/'+'d'.repeat(64)+'~'+'e'.repeat(32);
+  navigate(dot);
+  do{next=await forRevision(26)}while(next.update[1]?.chat.code!=='dot');
+  assert.notEqual(next.update[0],id);
+  assert.equal(next.update[1].model,null);
+  child.stdin.write(JSON.stringify({wake:true})+'\n');
+  assert.equal((await forRevision(26)).update[1].chat.short,'Dot');
   elapsed.sort((a,b)=>a-b);
   t.diagnostic('Fixture bridge only, 20 switches, median '+elapsed[10].toFixed(2)+' ms, max '+elapsed[19].toFixed(2)+' ms');
 });

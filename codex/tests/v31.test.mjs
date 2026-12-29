@@ -81,6 +81,15 @@ test('policy, server expiry and historical prefix reuse are distinct signals',()
   assert.equal(estimateRetention([item],null),null);
   assert.equal(estimateRetention([item],model,{at,model,expires:at+5000}).expires,at+5000);
 });
+test('full short-interval reuse combines observed counts without changing the retention estimate',()=>{
+  const build=cells=>estimateRetention([{cacheBins:new Map([[model,cells.map(([hits,n],i)=>({hits,n,longest:(i+1)*30000}))]])}],model);
+  const mixed=build([[5,5],[4,4],[1,1],[999,1000],[2,2],[1,1]]);
+  assert.equal(mixed.n,1013);
+  assert.deepEqual(mixed.bins.map(x=>[x.label,x.hits,x.n]),[['<15 分',10,10],['15–30 分',999,1000],['30–60 分',2,2],['1–6 时',1,1]]);
+  const sparse=build([[1,1],[2,2],[0,0],[0,0],[0,0],[1,1]]);
+  assert.equal(sparse.typical,null);assert.equal(sparse.bins.length,2);
+  assert.equal(sparse.bins[0].n,3);
+});
 test('dual usage carriers, incremental updates, model changes and compaction boundaries',async t=>{
   const dir=await fake(t);
   const sub=join(dir,'sessions');await mkdir(sub);

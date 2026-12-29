@@ -114,7 +114,7 @@ test('an edited message goes into the native confirmation and the bound turn wit
   const text='继续上一步\n保持 $HOME 与 "引号" 原样';
   const seen=[],ctl={tick:arg=>{if(arg.action)seen.push(arg.text);return {canArm:true}}};
   const a=new Actions('fake',ctl,async(...args)=>{seen.push(args[3]);return true});
-  a.tick(id,state,local,{...local,id,what:'arm',text});await next();a.tick(id,state,local);
+  a.tick(id,state,local,{...local,id,what:'arm',text:'ignored renderer text',composer:{ok:true,text}});await next();a.tick(id,state,local);
   await enqueue('fake',id,text,async(_,f)=>f(async(method,params)=>{
     assert.equal(method,'thread/queue/add');assert.equal(params.threadId,id);
     seen.push(params.input[0].text);return {queuedSubmission:{id:other}};

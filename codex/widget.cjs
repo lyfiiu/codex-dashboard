@@ -16,7 +16,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
   strip.setAttribute('role','toolbar');strip.setAttribute('aria-label','Codex 用量');
   strip.hidden=true;
   const entries=new Map();
-  let draft,draftTurn;
+  let displayTurn;
   let anchor,id=null,data=null,selected=null,pin=false,queued=null,clock,watch,hover,leave,frame;
   const open=()=>entries.get(selected);
   function dismiss(){
@@ -37,13 +37,11 @@ module.exports=function installDashboard(createTheme,createViews,css){
     clearTimeout(leave);clearTimeout(hover);
     if(!pin)leave=setTimeout(dismiss,240);
   }
-  function send(what,text){
-    if(what==='focus'){pin=true;clearTimeout(leave);return}
-    if(what==='draft'){draft=text;data.draft=text;return}
+  function send(what){
     if(!data?.s||!id||queued)return;
     pin=true;
     open().rev=null;
-    queued={what,text,id,turnId:data.s.turnId,model:data.s.model,provider:data.s.provider,effort:data.s.effort};
+    queued={what,id,turnId:data.s.turnId,model:data.s.model,provider:data.s.provider,effort:data.s.effort};
     if(dock){dock.send(queued);queued=null}
   }
   function paint(){
@@ -55,7 +53,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
       selected==='total'?[s.kind,s.chat?.label,s.chat?.mode,s.model,s.visible,s.totals,s.calls,s.turn,s.last?.total,s.partial,s.reading,
         h?.current,h?.rates,h?.days,h?.today,h?.week,h?.all,h?.models,h?.sessions,h?.loading,h?.skipped,h?.pricesInvalid]:[s.visible,s.at,s.total,s.ttft,s.context,s.turn,s.partial,s.reading,s.compactions,h?.current?.usd];
     const rev=JSON.stringify(filter);
-    if(!queued && rev!==view.rev&&!(root.activeElement?.matches('textarea')&&!resume?.enabled)){
+    if(!queued && rev!==view.rev){
       const before=view.panel.scrollTop;
       const expanded=view.body.querySelector('details')?.open;
       const focused=view.body.contains(root.activeElement);
@@ -95,7 +93,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
     panel.onpointerleave=later;
     button.onpointerenter=()=>{
       clearTimeout(hover);clearTimeout(leave);
-      if(!pin)hover=setTimeout(()=>choose(name),selected?85:180);
+      if(!pin)hover=setTimeout(()=>choose(name),selected?35:85);
     };
     button.onpointerleave=later;
     button.onclick=()=>pin&&selected===name?dismiss():choose(name,true);
@@ -130,7 +128,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
   function scan(){
     anchor=detect();
     if((anchor?.current??null)!==id){
-      id=anchor?.current??null;data=null;draft=undefined;queued=null;strip.hidden=true;dismiss();
+      id=anchor?.current??null;data=null;queued=null;strip.hidden=true;dismiss();
       strip.scrollLeft=0;
       for(const view of entries.values())view.rev=null;
     }
@@ -226,14 +224,21 @@ module.exports=function installDashboard(createTheme,createViews,css){
   window.addEventListener('resize',schedule);
   const api={
     version:3,dismiss,
+    wake(){
+      dismiss();strip.removeAttribute('data-layout');
+      for(const view of entries.values())view.rev=null;
+      layout();
+    },
     poll(){
-      clearTimeout(watch);watch=setTimeout(()=>api.dispose(),30000);
+      // The native host owns this document. Timers resume before the first
+      // poll after sleep, so never destroy a hosted widget on elapsed time.
+      if(!dock){clearTimeout(watch);watch=setTimeout(()=>api.dispose(),30000)}
       scan();const ask=queued;queued=null;return {id,ask};
     },
     update(target,s,h,report,resume,activation){
       if(scan()!==target)return;
-      if(draftTurn!==s?.turnId){draftTurn=s?.turnId;for(const v of entries.values())v.rev=null}
-      data=s?{s,h,report,resume,activation,draft}:null;
+      if(displayTurn!==s?.turnId){displayTurn=s?.turnId;for(const v of entries.values())v.rev=null}
+      data=s?{s,h,report,resume,activation}:null;
       if(observed!==anchor?.footer){
         observer.disconnect();observed=anchor?.footer;if(observed)observer.observe(observed);
       }

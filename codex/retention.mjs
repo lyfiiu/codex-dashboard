@@ -39,6 +39,19 @@ export function observeCache(index,p,last,at,model,total){
   bin.n++;
   if(hit){bin.hits++;bin.longest=Math.max(bin.longest,gap)}
 }
+// Condense only the leading, fully hit short intervals. Estimate the
+// retention time from the unmodified populations, never the merged row.
+export function displayBins(bins){
+  const short=bins.slice(0,5);
+  let n=0,longest=0,last=-1,used=0;
+  for(const [i,b] of short.entries()){
+    if(!b.n)continue;
+    if(b.hits!==b.n)break;
+    n+=b.n;longest=Math.max(longest,b.longest);last=i;used++;
+  }
+  if(used<2)return bins.filter(b=>b.n);
+  return [{label:'<'+edges[last]+' 分',n,hits:n,longest},...bins.slice(last+1).filter(b=>b.n)];
+}
 export function estimateRetention(items,model,current,live){
   if(!model)return null;
   const bins=labels.map(label=>({label,n:0,hits:0,longest:0}));
@@ -63,6 +76,6 @@ export function estimateRetention(items,model,current,live){
     typical=b.longest;
   }
   const longest=Math.max(...bins.map(x=>x.longest));
-  return {model,n,threads,typical,until,longest,bins:bins.filter(x=>x.n),
+  return {model,n,threads,typical,until,longest,bins:displayBins(bins),
     expires:meta.expires,policy:meta.policy,at:meta.at};
 }

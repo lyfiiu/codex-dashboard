@@ -18,13 +18,14 @@ try{
  await p.evaluate(install);
  const {display,usage}=await import(base+'/codex/session.mjs');
  const {resolveSurface}=await import(base+'/codex/surface.mjs');
+ const {displayBins}=await import(base+'/codex/retention.mjs');
  const now=Date.now();
  const s=display({requested:'gpt-6.3-astra',reported:'gpt-6.3-astra',provider:'openai',effort:'high',total:usage({input_tokens:1234000,cached_input_tokens:1123400,output_tokens:30580}),last:usage({input_tokens:149500,output_tokens:700,cached_input_tokens:142290}),turn:46338,ttft:1568,capacity:258400,tps:93.2,generation:true,limits:[{used:43,end:now+15806000,minutes:300},{used:37,end:now+320000000,minutes:10080}],limitAt:now,calls:22,compactions:2,compactedAt:now-3180000,beforeCompact:244982,afterCompact:30652,composition:{system:13000,user:4200,assistant:32000,tools:86000,other:15000},trend:[82,70,73,91,96,88,65,62,74,76,88,91,70,78,99,96,94,90,87,93.2].map((v,i)=>({speed:v,cache:.5+v/200}))});
  const h={sessions:71,all:{input:36000000,cached:31000000,output:2650000,total:38650000,usd:158.4},current:{usd:2.56},today:{total:3752832,usd:13.25},week:{total:15633465,usd:71.3},models:[{model:'gpt-6.3-astra',total:27410000},{model:'gpt-6.2-sol',total:11240000}],days:[10,34,22,54,70,96,74,25,50,94,85,56,37,82].map((n,i)=>({date:'2026-12-'+(14+i),total:n*40000,usd:n*.21})),rates:{input:8,cached:.4,output:40,source:'OpenAI Standard'},windows:s.limits.map(w=>({...w,samples:34,perHour:16.5,at:now,eta:now+12436000}))};
  h.evidence={model:s.model,calls:162,threads:8,matched:162,mismatches:0,at:now};h.style={model:s.model,n:26,rank:.31};h.windows[0].threads=8;
  s.chat=resolveSurface({},[{id,host:'local',source:'state'}],{family:'thread',ref:id}).chat;
  h.retention={model:s.model,n:235,threads:8,typical:2450000,longest:5910000,at:now,
-  bins:[['<1 分',120,120],['1–5 分',69,68],['5–15 分',22,22],['15–30 分',10,9],['30–60 分',8,6],['1–6 时',6,1]].map(([label,n,hits])=>({label,n,hits}))};
+  bins:displayBins([['<1 分',120,120],['1–5 分',69,69],['5–15 分',22,22],['15–30 分',10,9],['30–60 分',8,6],['1–6 时',6,1]].map(([label,n,hits])=>({label,n,hits,longest:0})))};
  // Keep the example bars consistent with the period totals.
  h.days[h.days.length-1]={...h.today,date:h.days.at(-1).date};
  for(const key of ['total','usd']){
@@ -56,6 +57,11 @@ try{
      if(key==='context'||key==='five'||key==='total'||key==='fp'||key==='cache'||key==='speed'){
        await p.screenshot({path:'ui-results/'+mood+'-'+key+'.png'});
        await menu(key).screenshot({path:'ui-results/card-'+mood+'-'+key+'.png'});
+     }
+     if(key==='cache'){
+       assert.equal(await menu(key).locator('.reuse').count(),4);
+       const merged=await menu(key).locator('.reuse').first().innerText();
+       assert.match(merged,/<15 分/);assert.match(merged,/211\/211/);
      }
      if(key==='total'){
        const usage=menu('total');
@@ -108,13 +114,12 @@ try{
      clone.style.cssText='bottom:162px;left:'+(44+i*352)+'px;max-height:728px';
      clone.querySelector('.exit').remove();
      if(key==='total')clone.querySelector('details').open=true;
-     if(key==='five'){clone.querySelector('textarea').value='继续剩余步骤，完成后运行测试。'}
      preview.append(clone);
    }
    root.append(preview);
    const label=document.createElement('div');
    label.style.cssText='position:fixed;top:23px;left:45px;right:45px;display:flex;justify-content:space-between;align-items:baseline;font-size:18px;font-weight:600;letter-spacing:-.3px';
-   label.textContent='Codex Dashboard  3.3';
+   label.textContent='Codex Dashboard  3.4';
    const info=document.createElement('span');info.style.cssText='font-size:12px;color:#a1a1a1;font-weight:400';
    info.textContent='独立面板预览    ·    示例数据';label.append(info);
    preview.append(label);
@@ -140,7 +145,7 @@ try{
    title.textContent='Codex Dashboard   /   聊天种类';
    title.style.cssText='position:fixed;top:32px;left:44px;font-size:19px;letter-spacing:-.4px;font-weight:600';
    const tag=document.createElement('div');
-   tag.textContent='3.3    ·    示例数据';
+   tag.textContent='3.4    ·    示例数据';
    tag.style.cssText='position:fixed;top:40px;right:44px;color:#aaa;font-size:12px';
    samples.append(title,tag);
    for(const [i,chat] of profiles.entries()){

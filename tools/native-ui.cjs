@@ -71,18 +71,16 @@ try{
  await send({layout:{left:240,right:1080,cy:1080,dark:true}});
  await refresh();
  await button('five').click();
- const input=root.locator('textarea');
- await input.fill('请继续下一步\n保留我的改动');
- await refresh('still active');
- assert.equal(await input.inputValue(),'请继续下一步\n保留我的改动');
+ assert.equal(await root.locator('textarea').count(),0);
+ assert.match(await root.locator('.resume-hint').innerText(),/聊天栏/);
  await root.locator('.toggle:not(.activate)').click();
  const lastAsk=()=>p.evaluate(()=>window.jobs.filter(x=>x.ask).at(-1).ask);
  const job=await lastAsk();
- assert.equal(job.what,'arm');assert.equal(job.text,'请继续下一步\n保留我的改动');
+ assert.equal(job.what,'arm');assert(!('text' in job));assert(!('composer' in job));
  await refresh();
  await root.locator('.activate').click();assert.equal((await lastAsk()).what,'activate');
- await send({update:[id,local,h,report,{enabled:true,text:'已确认'},{enabled:true,model:'test',message:'已预约'}]});
- assert(await input.isDisabled());await root.locator('.activate').click();assert.equal((await lastAsk()).what,'deactivate');
+ await send({update:[id,local,h,report,{enabled:true,draftChars:12},{enabled:true,model:'test',message:'已预约'}]});
+ assert.match(await root.locator('.resume-hint').innerText(),/12 字/);await root.locator('.activate').click();assert.equal((await lastAsk()).what,'deactivate');
  await send({switching:true});
  assert.equal(await root.locator('.strip:visible').count(),0);
  await send({layout:{left:480,right:1080,cy:1080,dark:true,menuTop:862,fill:'#353637'}});
@@ -97,7 +95,7 @@ try{
  assert.match(await button('five').innerText(),/68%/);
  assert.match(await button('week').innerText(),/96%/);
  await root.locator('#panel-kind summary').click();
- assert.equal(await root.locator('#panel-kind .route').count(),8);
+ assert.equal(await root.locator('#panel-kind .route').count(),9);
  const rect=await root.locator('#panel-kind').boundingBox();
  assert(rect.y+rect.height<=862/1.5);
  // A cloud conversation still has local history in the shared panel.
@@ -138,10 +136,35 @@ try{
  assert.doesNotMatch(await usage.innerText(),/ChatGPT 云端/);
  await button('five').click();assert.equal(await root.locator('#panel-five textarea').count(),0);
  await send({dismiss:true});
+ // Compact document window and Dot have no conventional model picker.
+ await send({layout:{left:210,right:600,cy:1000,dark:true,fill:'#2c2c2c'}});
+ await send({update:[id,{...local,chat:resolveSurface({compact:true},[{id,host:'local',source:'state'}],{family:'thread',ref:id}).chat},h,report,{},{}]});
+ assert.equal(await button('kind').innerText(),'Codex 本地');
+ const dot=resolveSurface({},[],{family:'dot',ref:'test-dot'}).chat;
+ await send({update:['dot-sample',{...cloud,chat:dot},h,report,{},{}]});
+ assert.equal(await button('kind').innerText(),'Dot');
+ await button('kind').click();
+ assert.match(await root.locator('#panel-kind').innerText(),/Dot 主对话/);
+ await send({wake:true});
+ assert.equal(await root.locator('.menu:visible').count(),0);
+ await send({update:['dot-sample',{...cloud,chat:dot},h,report,{},{}]});
+ assert.equal(await button('kind').innerText(),'Dot');
  const states=await p.evaluate(()=>window.jobs.filter(m=>m.regions).map(m=>m.regions.length));
  assert(states.includes(2));assert(states.includes(1));assert.deepEqual(errors,[]);
  await p.close();
  }
- console.log('native bridge, region clipping, custom drafts, activation and cloud panel verified');
+ const sleeper=await browser.newPage();
+ await sleeper.clock.install();
+ await sleeper.evaluate(()=>{window.chrome.webview={postMessage:()=>{},addEventListener:(k,fn)=>window.dispatchNative=data=>fn({data})}});
+ await sleeper.setContent(buildHTML());
+ await sleeper.evaluate(()=>{
+   window.dispatchNative({layout:{left:100,right:800,cy:600,dark:true}});
+   window.dispatchNative({update:['a',{kind:'local',context:'—',limits:[]},{},null,null,null]});
+ });
+ await sleeper.clock.fastForward(5*60*60*1000);
+ await sleeper.evaluate(()=>window.dispatchNative({wake:true}));
+ assert.equal(await sleeper.locator('#codex-antigrative-dashboard .strip:visible').count(),1);
+ await sleeper.close();
+ console.log('native bridge, sleep recovery, clipping, composer request, compact and Dot verified');
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

@@ -8,7 +8,7 @@ static class Layout {
     public record Control(Rect R,string Name,string Css,bool Occupied=false,double InkRight=0);
     public record Placement(double Left,double Right,double Mid,Rect Edit,string Model,
         bool Permission,bool Cloud,bool Inline,bool Raised,double? NoticeTop);
-    public record Identity(string Title,string Mode,string Env,bool Connected,bool Temporary,bool Instant,bool Thinking);
+    public record Identity(string Title,string Mode,string Env,bool Connected,bool Temporary,bool Instant,bool Thinking,bool Compact=false);
     static readonly Regex Selector=new(@"^(?:Instant|Thinking|即时回答|快速回答|深度思考|ChatGPT(?:\s+\w+)?)(?:$|[ ，,·])",RegexOptions.IgnoreCase);
     static readonly Regex Notice=new("^(?:立即)?(?:升级|新聊天|新建聊天|新建 Instant 聊天|添加额度|Upgrade|New chat|Start new chat|Get more credits|Upgrade plan)(?:$|[ ，,·])",RegexOptions.IgnoreCase);
     static readonly Regex Permission=new("权限|permission|sandbox|approvals?|^自定义$|^custom$",RegexOptions.IgnoreCase);
@@ -33,7 +33,10 @@ static class Layout {
             (b.Css.Contains("no-drag")||b.Css.Contains("title",StringComparison.OrdinalIgnoreCase))&&
             !Regex.IsMatch(b.Name,"^(?:搜索|筛选|分享|Search|Filter|Share|打开侧边栏|切换侧边栏)$",RegexOptions.IgnoreCase))
             .OrderByDescending(b=>b.R.Width).FirstOrDefault();
-        var title=titleButton?.Name.Trim()??"";
+        // In document full screen the top title belongs to the file. The
+        // conversation has its own compact header lower in the window.
+        var compact=header.Any(b=>Regex.IsMatch(b.Name.Trim(),@"^(退出全屏视图|退出全屏|Exit full[ -]?screen(?: view)?)$",RegexOptions.IgnoreCase));
+        var title=compact?"":titleButton?.Name.Trim()??"";
         var footer=buttons.Where(b=>Math.Abs(Center(b)-gap.Mid)<12*d||b.R.Top>=gap.Edit.Bottom-6*d&&b.R.Top<=gap.Edit.Bottom+82*d||
             gap.Raised&&Math.Abs(Center(b)-gap.Edit.Top-gap.Edit.Height/2)<16*d).ToList();
         var toolbar=header.Concat(footer).Where(b=>b!=titleButton&&b!=switcher&&b.R.Left>=win.Left+85*d).ToList();
@@ -49,7 +52,7 @@ static class Layout {
         var temporary=Has(@"^(?:临时聊天|Temporary chat)(?:$|[ ·，,])");
         return new Identity(title.Length<=300?title:"",mode,env,connected,temporary,
             footer.Any(b=>Regex.IsMatch(b.Name,"^(Instant|即时回答|快速回答)",RegexOptions.IgnoreCase)),
-            footer.Any(b=>Regex.IsMatch(b.Name,"^(Thinking|深度思考)",RegexOptions.IgnoreCase)));
+            footer.Any(b=>Regex.IsMatch(b.Name,"^(Thinking|深度思考)",RegexOptions.IgnoreCase)),compact);
     }
     static readonly Regex Model=new(@"(?i)(?:\bgpt[- ]?(\d+(?:\.\d+)?o?(?:-[a-z0-9.]+)*)(?: +(astra|sol|terra|luna|pro|mini|codex(?:[- ](?:spark|max|mini))?))?\b|(?<![\d.])(\d+\.\d+)[- ]+(astra|sol|terra|luna|pro|mini|codex(?:[- ](?:spark|max|mini))?)\b)");
     static readonly Regex Chat=new("ChatGPT|Instant|Thinking|即时回答|快速回答|深度思考|云端聊天|Chat mode|临时聊天|Temporary chat",RegexOptions.IgnoreCase);

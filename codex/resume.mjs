@@ -216,7 +216,7 @@ export function createResume({
     }
     if(active && active.id===id){
       const {phase,message,resetAt}=active;
-      return {enabled:true,phase,message,resetAt,text:active.text,canArm:false};
+      return {enabled:true,phase,message,resetAt,draftChars:active.text==='继续'?0:Array.from(active.text).length,canArm:false};
     }
     const recent=last && last.id===id && last.turnId===state?.turnId?last:null;
     const blocked=recent && ['queued','handled','unknown'].includes(recent.phase);

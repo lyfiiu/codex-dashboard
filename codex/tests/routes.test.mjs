@@ -60,6 +60,36 @@ test('log tail follows a single app process, partial records, page changes, roll
   assert.equal(routes.poll().family,'ambiguous');
   routes.close();
 });
+test('Dot identity comes from its opaque route, never a similarly titled local thread',t=>{
+  const home=rootFor(t);catalog(home);
+  const find=identify(home);
+  const slug='a'.repeat(64)+'~'+'b'.repeat(32);
+  const path='/dots/'+slug;
+  try{
+    const route=parseNavigation(makeEvent(path));
+    assert.equal(route.family,'dot');
+    const result=find({title:'A',env:'local'},route,true);
+    assert.equal(result.chat.short,'Dot');assert.equal(result.kind,'cloud');
+    assert.notEqual(result.id,local);
+    assert.equal(find({},parsePath(path.replace('~','%7E'))).id,result.id);
+    assert.notEqual(find({},parsePath(path+'X')).id,result.id);
+    assert.equal(parsePath(path+'/settings').family,'other');
+    assert(!JSON.stringify([route,result]).includes(slug.slice(0,22)));
+  }finally{find.close()}
+});
+test('compact document heading keeps the confirmed ID even when a title check was pending',t=>{
+  const home=rootFor(t);catalog(home);
+  const find=identify(home);
+  try{
+    const route=parsePath('/local/'+local);
+    assert.equal(find({title:'slides.pdf',compact:true},route,true).id,local);
+    assert.equal(find({title:'',compact:true},route,true).kind,'local');
+    assert.equal(find({title:'B',compact:true},parsePath('/local/'+c+'?hostId=durable'),true).chat.short,'Codex Cloud');
+    assert.equal(find({title:'B',compact:true},parsePath('/c/'+a),true).chat.short,'ChatGPT 云端');
+    assert.equal(find.conflicts({title:'slides.pdf'},route),false);
+    assert.equal(find.conflicts({title:'B'},route),true);
+  }finally{find.close()}
+});
 function catalog(home){
   mkdirSync(join(home,'sqlite'));
   const db=new DatabaseSync(join(home,'sqlite','codex.db'));

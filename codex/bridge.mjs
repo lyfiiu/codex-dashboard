@@ -16,6 +16,7 @@ const history=new History(),find=identify(),resume=createResume({cli});
 const store=diskState(dir);
 let account,refreshing,refreshAt=0,view,busy=false,queued,closed=false,lastStatus;
 let revision=0,again=false,generation=0,route=null,waiting=false,routeFirst=false;
+let titleCheck;
 const routes=new DesktopRoutes(process.argv[3],process.argv[4]);
 const sameRoute=(a,b)=>a?.ref===b?.ref&&a?.host===b?.host&&a?.family===b?.family&&a?.window===b?.window;
 function navigation(next){
@@ -107,6 +108,7 @@ input.on('line',line=>{
   if(line.length>12000)return;
   try{
     const m=JSON.parse(line);
+    if(m.wake){refreshAt=0;routes.discoverAt=0;navigation(routes.poll());void tick();return}
     if(m.missing||m.surface){
       const next=m.revision??revision+1;
       if(next!==revision)queued=null;
@@ -115,23 +117,32 @@ input.on('line',line=>{
       const changedTitle=previous&&previous.title!==m.surface?.title;
       // Do not bind the old thread's data or actions to a newly painted title
       // while waiting for the desktop's corresponding navigation event.
-      if(m.surface&&changedTitle&&before?.ref&&sameRoute(before,current)&&before.at===current.at&&
+      if(m.surface&&changedTitle&&!m.surface.compact&&before?.family!=='dot'&&before?.ref&&sameRoute(before,current)&&before.at===current.at&&
           !(routeFirst&&Date.now()-before.at<3000)){
         waiting=true;generation++;queued=null;
+        clearTimeout(titleCheck);
+        const token=generation;
+        titleCheck=setTimeout(()=>{
+          if(closed||!waiting||!view||generation!==token)return;
+          const latest=routes.poll();
+          if(!sameRoute(latest,route))return navigation(latest);
+          if(!find.conflicts(view,latest)){waiting=false;generation++;void tick()}
+        },320);
       }
       if(!sameRoute(before,current)||before?.at!==current?.at){
         generation++;queued=null;waiting=false;route=current;
       }
       if(!sameRoute(before,current))routeFirst=!changedTitle&&!!m.surface;
       else if(changedTitle||m.missing)routeFirst=false;
+      if(m.missing||m.surface?.compact)waiting=false;
       revision=next;view=m.surface||null;void tick();
     }
-    if(m.ask&&view&&!waiting){
+    if(m.ask&&view&&!waiting&&(m.revision==null||revision===m.revision)){
       const current=routes.poll();
       if(!sameRoute(current,route))navigation(current);
-      else {queued=m.ask;void tick()}
+      else {queued={...m.ask,composer:m.composer};void tick()}
     }
   }catch{}
 });
-input.on('close',()=>{closed=true;clearInterval(loop);routes.close();find.close();resume.dispose();process.exit(0)});
+input.on('close',()=>{closed=true;clearTimeout(titleCheck);clearInterval(loop);routes.close();find.close();resume.dispose();process.exit(0)});
 process.stdout.on('error',()=>process.exit(0));

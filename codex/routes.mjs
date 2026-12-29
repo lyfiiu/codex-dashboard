@@ -3,6 +3,7 @@
 // No prompt, server response, browser URL, project slug or log line is persisted.
 import {closeSync,openSync,readSync,readdirSync,statSync,watch} from 'node:fs';
 import {join} from 'node:path';
+import {createHash} from 'node:crypto';
 
 const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const client=/^(?:local-chatgpt|client-new-thread):([a-f0-9-]{36})$/i;
@@ -12,6 +13,9 @@ const empty=()=>({family:'other'});
 export function parsePath(path){
   if(typeof path!=='string'||path.length>2048||!path.startsWith('/')||path.startsWith('//'))return empty();
   const [base,query]=path.split('#')[0].split('?');
+  // Dot main conversations use two opaque components, unlike Codex thread IDs.
+  const dot=/^\/dots\/([\w-]{16,128}(?:~|%7[eE])[\w-]{16,128})\/?$/.exec(base);
+  if(dot)return {family:'dot',host:'dot',ref:'dot-'+createHash('sha256').update(decodeURIComponent(dot[1])).digest('hex').slice(0,24)};
   const local=/^\/local\/([^/]+)\/?$/.exec(base);
   const chat=/^\/(?:g\/[^/]+\/)?c\/([^/]+)\/?$/.exec(base);
   if(!local&&!chat)return empty();
@@ -101,7 +105,7 @@ export class DesktopRoutes {
     }
     if(!this.files.size)return null;
     // A second Electron window must never silently take over the main panel.
-    // When there is more than one distinct candidate the index must resolve it.
+    // If different windows have reported routes, wait for disambiguation.
     const active=[...this.windows.values()].filter(x=>x.family!=='other');
     if(this.windows.size>1&&active.length)return {family:'ambiguous'};
     return active[0]||this.windows.values().next().value||null;
@@ -115,7 +119,7 @@ export class DesktopRoutes {
       if(key!==last){last=key;onChange(r)}
     };
     poll();
-    this.timer=setInterval(poll,160);
+    this.timer=setInterval(poll,100);
     this.timer.unref();
     this.monitor=()=>{
       const dir=join(this.root,...new Date(this.now()).toISOString().slice(0,10).split('-'));

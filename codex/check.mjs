@@ -6,4 +6,5 @@ const native=read('native');
 const recent=Number.isFinite(lastMinute)&&Math.abs(Math.floor(Date.now()/60000)-lastMinute)<2;
 console.log(JSON.stringify({version,recent,kind:recent?kind:null,profile:recent?profile:null,
   source:recent?source:null,host:recent?host:null,work:recent?work:null,attached:recent&&!!native.attached,
+  mount:recent?native.mountMode:null,visible:!!(recent&&native.visible&&native.region&&native.rendered?.mounted&&native.rendered?.visible&&native.rendered?.width>0),
   items:recent?native.rendered?.items?.length:0,activation:recent?activation:null}));

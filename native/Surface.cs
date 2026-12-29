@@ -23,43 +23,34 @@ static class Surface {
     [DllImport("gdi32")] static extern uint GetPixel(IntPtr dc,int x,int y);
 
     public record Slot(int x,int y,int width,int height,int left,int right,int cy,
-        Layout.Identity identity,string model,bool permission,bool cloud,int? rgb,int? visible,bool inline,bool raised,int? menuTop);
+        Layout.Identity identity,string model,bool permission,bool cloud,int? rgb,int? visible,bool inline,bool raised,int? menuTop,Rect edit,bool fast);
 
     // UI events only invalidate a layout. All reads stay on the background worker.
     static long lastSample,lastTone;
-    static string? lastTitle,modeTitle;
-    static string cachedMode="";
-    static long checkMode;
-    // Some builds expose the app switcher as a label inside a menu, not a
-    // button. Match only the exact labels in the upper-left navigation area.
-    static string ModeLabel(A root,Rect win,Rect edit,double d,string title){
-        var now=Environment.TickCount64;
-        if(modeTitle==title&&now<checkMode)return cachedMode;
-        bool same=modeTitle==title;
-        modeTitle=title;checkMode=now+1400;
-        using var scope=Cache(T.Text,true).Activate();
-        var names=new[]{"Codex","ChatGPT","ChatGPT Work","Work","新聊天","New chat","新线程","New thread",
-            "使用 ChatGPT 工作","Work with ChatGPT","询问 ChatGPT","Ask ChatGPT","向 Codex 提问","Ask Codex"};
-        var query=new OrCondition(names.Select(n=>(Condition)new PropertyCondition(A.NameProperty,n)).ToArray());
-        var hits=root.FindAll(TreeScope.Descendants,query);
-        string found=same&&cachedMode=="chat-hint"?"chat-hint":"";
-        foreach(A el in hits){
-            var c=el.Cached;var b=c.BoundingRectangle;
-            if(c.IsOffscreen||b.IsEmpty||b.Left<win.Left)continue;
-            if(edit.IntersectsWith(b)&&b.Top>=edit.Top-3*d){
-                if(c.Name is "使用 ChatGPT 工作" or "Work with ChatGPT" or "询问 ChatGPT" or "Ask ChatGPT")found="chat-hint";
-                if(c.Name is "向 Codex 提问" or "Ask Codex")found="codex";
+    static string? lastTitle;
+    // Cache only the accessibility subtree hosting the live composer. A
+    // navigation, wake or periodic check validates it against the whole window.
+    static A? footer;
+    static IntPtr owner;
+    static Rect previousWindow;
+    static long rescan;
+    static List<Control> header=new();
+    static bool Editor(string css)=>css.Contains("ProseMirror",StringComparison.OrdinalIgnoreCase)||
+        css.Contains("composer",StringComparison.OrdinalIgnoreCase);
+    static A? Footer(A editor){
+        try{
+            var walk=TreeWalker.RawViewWalker;
+            var e=editor;
+            for(int i=0;i<10;i++){
+                e=walk.GetParent(e);
+                if(e==null)break;
+                var c=e.Current;
+                if(c.ClassName.StartsWith("footer-",StringComparison.OrdinalIgnoreCase)||
+                    c.ClassName.Contains("ComposerLayoutFooter",StringComparison.OrdinalIgnoreCase))return e;
+                if(c.ControlType==T.Document)break;
             }
-            if(b.Left>win.Left+92*d||b.Top<win.Top+16*d||b.Top>win.Top+145*d)continue;
-            if(b.Top<win.Top+85*d){
-                if(c.Name=="Codex")return cachedMode="codex";
-                if(c.Name=="ChatGPT")return cachedMode="chatgpt";
-                if(c.Name is "Work" or "ChatGPT Work")return cachedMode="work";
-            }
-            if(c.Name is "新聊天" or "New chat")found="chatgpt";
-            if(c.Name is "新线程" or "New thread")found="codex";
-        }
-        return cachedMode=found;
+        }catch{}
+        return null;
     }
     static bool raised;
     static (bool,double) Ink(A e){
@@ -74,13 +65,14 @@ static class Surface {
         }catch{}
         try{return (e.Current.HasKeyboardFocus,0);}catch{return (true,0);}
     }
-    static List<Control> Find(A root, T type, bool name) {
+    static List<Control> Find(A root, T type, bool name,Action<A,Rect>? editor=null) {
         using var scope = Cache(type,name).Activate();
         var matches=root.FindAll(TreeScope.Descendants,new PropertyCondition(A.ControlTypeProperty,type));
         var result=new List<Control>();
         foreach(A e in matches) {
             var c=e.Cached;
             if(c.IsOffscreen||c.BoundingRectangle.IsEmpty||c.BoundingRectangle.Width<1||c.ClassName=="metric")continue;
+            if(type==T.Edit&&Editor(c.ClassName))editor?.Invoke(e,c.BoundingRectangle);
             var (occupied,right)=type==T.Edit&&c.BoundingRectangle.Width>90?Ink(e):(false,0.0);
             result.Add(new Control(c.BoundingRectangle,name?c.Name:"",c.ClassName,occupied,right));
         }
@@ -120,22 +112,69 @@ static class Surface {
         }finally{ReleaseDC(IntPtr.Zero,dc);}
         return colors.Count==0?null:colors.GroupBy(x=>x).OrderByDescending(g=>g.Count()).First().Key;
     }
-    public static Slot? Read(IntPtr handle,string? visibleTitle){
+    public record Draft(bool ok,string? text=null,string? error=null);
+    // Click-only. Never read browser address bars, unrelated text boxes, or
+    // the system clipboard. A missing/ambiguous field is not an empty draft.
+    public static Draft CaptureDraft(IntPtr handle, Slot selected){
+        try{
+            var root=A.FromHandle(handle);
+            double d=GetDpiForWindow(handle)/96.0;
+            var fields=root.FindAll(TreeScope.Descendants,new PropertyCondition(A.ControlTypeProperty,T.Edit));
+            A? match=null;
+            foreach(A e in fields){
+                var c=e.Current;var r=c.BoundingRectangle;
+                if(c.IsPassword||c.IsOffscreen||!Editor(c.ClassName)||r.IsEmpty||
+                   !r.IntersectsWith(selected.edit)||Math.Abs(r.Bottom-selected.edit.Bottom)>10*d||
+                   Math.Abs(r.Left-selected.edit.Left)>10*d||Math.Abs(r.Right-selected.edit.Right)>10*d)continue;
+                if(match!=null)return new(false);
+                match=e;
+            }
+            if(match==null)return new(false);
+            string? text=null;
+            if(match.TryGetCurrentPattern(ValuePattern.Pattern,out var v))text=((ValuePattern)v).Current.Value;
+            if(text==null&&match.TryGetCurrentPattern(TextPattern.Pattern,out var t))text=((TextPattern)t).DocumentRange.GetText(1602);
+            if(text==null||text.IndexOfAny(new[]{'\0','\uFFFC'})>=0)return new(false);
+            text=text.Replace("\r\n","\n").Replace('\r','\n');
+            return text.Length>1600?new(false,null,"long"):new(true,text);
+        }catch{return new(false);}
+    }
+
+    public static Slot? Read(IntPtr handle,string? visibleTitle,bool force=false){
         var root=A.FromHandle(handle);
         double d=GetDpiForWindow(handle)/96.0;
         var win=root.Current.BoundingRectangle;
         if(win.IsEmpty||d<=0)return null;
-        var editors=Find(root,T.Edit,false);
-        var buttons=Find(root,T.Button,true);
-        var gap=Layout.Locate(win,d,editors,buttons);
-        if(gap==null)return null;
+        long now=Environment.TickCount64;
+        bool fast=false;
+        Layout.Placement? gap=null;
+        List<Control> buttons=new();
+        if(!force&&footer!=null&&owner==handle&&win==previousWindow&&now<rescan){
+            try{
+                var fields=Find(footer,T.Edit,false);
+                if(fields.Any(e=>Editor(e.Css))){
+                    buttons=Find(footer,T.Button,true);
+                    gap=Layout.Locate(win,d,fields,buttons);
+                    if(gap!=null){buttons.AddRange(header);fast=true;}
+                }
+            }catch{gap=null;}
+        }
+        if(gap==null){
+            footer=null;
+            var candidates=new List<(A editor,Rect rect)>();
+            var editors=Find(root,T.Edit,false,(e,r)=>candidates.Add((e,r)));
+            buttons=Find(root,T.Button,true);
+            gap=Layout.Locate(win,d,editors,buttons);
+            if(gap==null)return null;
+            var editor=candidates.FirstOrDefault(e=>e.rect==gap.Edit).editor;
+            if(editor!=null)footer=Footer(editor);
+            header=buttons.Where(b=>b.R.Top<win.Top+85*d).ToList();
+            previousWindow=win;owner=handle;rescan=now+1800;
+        }
         var identity=Layout.Identify(win,d,buttons,gap);
-        if(identity.Mode=="")identity=identity with {Mode=ModeLabel(root,win,gap.Edit,d,identity.Title)};
         int x=(int)Math.Max(win.Left,gap.Right-850*d),y=(int)Math.Max(win.Top,gap.Mid-800*d);
         int w=(int)Math.Min(win.Right-x,gap.Right-x+190*d),h=(int)Math.Min(win.Bottom-y,gap.Mid-y+21*d);
         if(w<90||h<54)return null;
         int? visible=null,rgb=null;
-        long now=Environment.TickCount64;
         // Cloud text estimation is a separate pass, after the first paint.
         if(visibleTitle==identity.Title&&(identity.Title!=lastTitle||now-lastSample>2400)){
             lastTitle=identity.Title;lastSample=now;
@@ -147,6 +186,6 @@ static class Surface {
         }
         return new Slot(x,y,w,h,(int)gap.Left-x,(int)gap.Right-x,(int)gap.Mid-y,
             identity,gap.Model,gap.Permission,gap.Cloud,rgb,visible,gap.Inline,gap.Raised,
-            gap.NoticeTop.HasValue?(int)gap.NoticeTop.Value-y:null);
+            gap.NoticeTop.HasValue?(int)gap.NoticeTop.Value-y:null,gap.Edit,fast);
     }
 }

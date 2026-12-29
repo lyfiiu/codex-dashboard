@@ -65,6 +65,20 @@ static class CheckLayout {
             main[9]=new(Box(1130,1451,130,42),"Worktree","");
             Check(Layout.Identify(win,d,main,shot) is {Mode:"codex",Env:"tree"},"worktree");
             Check(Layout.Locate(win,d,new(),new(){controls[1]})==null,"exclude non-composer");
+            var mini=new List<Button>{
+                new(Box(2370,67,170,40),"退出全屏视图","no-drag"),
+                new(Box(497,67,355,40),"lecture.pdf","no-drag"),
+                new(Box(873,1451,42,42),"添加文件",""),
+                new(Box(1534,1451,43,42),"自定义",""),
+                new(Box(1593,1451,43,42),"听写",""),
+                new(Box(1646,1451,43,42),"语音","")
+            };
+            var miniSlot=Layout.Locate(win,d,new(){text with {R=Box(923,1451,599,42)}},mini)!;
+            Check(miniSlot.Inline&&miniSlot.Left>=923*scale&&miniSlot.Right<=1534*scale&&
+                Layout.Identify(win,d,mini,miniSlot) is {Compact:true,Title:""},"floating PDF conversation");
+            var dotLine=new List<Button>{controls[0],controls[2],controls[3]};
+            var dot=Layout.Locate(win,d,new(){text with {R=Box(996,1451,910,42)}},dotLine);
+            Check(dot is {Inline:true}&&dot.Right<=1933*scale&&dot.Left>=996*scale,"Dot without a model picker");
         }
         Console.WriteLine("Composer geometry checks passed for 4 DPI scales");
     }
