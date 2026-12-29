@@ -2,7 +2,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
 const base='..';
 const install='('+require(base+'/codex/widget.cjs').toString()+')('+require(base+'/codex/theme.cjs').toString()+','+require(base+'/codex/views.cjs').toString()+','+JSON.stringify(fs.readFileSync(require.resolve(base+'/codex/style.css'),'utf8'))+')';
 const id='019a1000-1111-7111-8111-aaaaaaaaaaaa';
-const panels=['kind','speed','total','cache','history','fp','five','week','context'];
+const panels=['kind','speed','total','cache','fp','five','week','context'];
 (async()=>{
 fs.mkdirSync('ui-results',{recursive:true});
 const browser=await chromium.launch({channel:'msedge',headless:true});
@@ -25,6 +25,11 @@ try{
  s.chat=resolveSurface({},[{id,host:'local',source:'state'}],{family:'thread',ref:id}).chat;
  h.retention={model:s.model,n:235,threads:8,typical:2450000,longest:5910000,at:now,
   bins:[['<1 分',120,120],['1–5 分',69,68],['5–15 分',22,22],['15–30 分',10,9],['30–60 分',8,6],['1–6 时',6,1]].map(([label,n,hits])=>({label,n,hits}))};
+ // Keep the example bars consistent with the period totals.
+ h.days[h.days.length-1]={...h.today,date:h.days.at(-1).date};
+ for(const key of ['total','usd']){
+   h.week[key]=h.days.slice(-7).reduce((sum,d)=>sum+d[key],0);
+ }
  const activation={enabled:true,canArm:false,end:h.windows[0].end,model:s.model,message:''};
  for(const w of h.windows)w.recent=[83,81,78,78,76,71,70,65,63,61,60,57].map((y,i)=>[now-(11-i)*300000,y+43-w.used]);
  const report={model:s.model,provider:'openai',effort:'high',state:'行为相符',top:s.model,candidates:[{model:s.model,weight:86},{model:'gpt-6.2-astra',weight:11},{model:'gpt-6-astra',weight:3}],at:'15:08:12'};
@@ -35,6 +40,10 @@ try{
  const bar=root.locator('.strip');
  const btn=k=>root.locator('[data-id='+k+']');
  const menu=k=>root.locator('#panel-'+k);
+ assert.equal(await bar.locator('button').count(),8);
+ assert.equal(await root.locator('[data-id=history],#panel-history').count(),0);
+ assert.equal(await btn('total').getAttribute('aria-label'),'用量');
+ assert.match(await btn('total').innerText(),/\$2\.56/);
  for(const mood of ['light','dark']){
    await p.evaluate(m=>document.documentElement.className=m,mood);await p.waitForTimeout(240);
    for(const key of panels){
@@ -44,9 +53,34 @@ try{
      await btn(key).click(); await p.mouse.move(4,4);await p.waitForTimeout(145);
      assert(await menu(key).isVisible());
      const r=await menu(key).boundingBox();assert(r.x>=0&&r.x+r.width<=860&&r.y>=0&&r.height>100);
-     if(key==='context'||key==='five'||key==='history'||key==='fp'||key==='cache'||key==='speed'){
+     if(key==='context'||key==='five'||key==='total'||key==='fp'||key==='cache'||key==='speed'){
        await p.screenshot({path:'ui-results/'+mood+'-'+key+'.png'});
        await menu(key).screenshot({path:'ui-results/card-'+mood+'-'+key+'.png'});
+     }
+     if(key==='total'){
+       const usage=menu('total');
+       const session=usage.locator('.usage-session'),history=usage.locator('.usage-history');
+       assert.match(await session.innerText(),/1,264,580/);
+       assert.match(await session.innerText(),/46,338/);
+       assert.match(await session.innerText(),/150,200/);
+       assert.match(await session.innerText(),/\$2\.56/);
+       assert.equal(await history.locator('.plot i').count(),14);
+       assert.equal(await history.locator('tbody tr').count(),3);
+       assert.match(await history.innerText(),/38,650,000/);
+       assert.match(await history.innerText(),/\$158\.40/);
+       await history.locator('.plot span').nth(4).hover({position:{x:4,y:1}});
+       assert.match(await history.locator('.axis').innerText(),/2,800,000 Token/);
+       await p.mouse.move(4,4);
+       assert.match(await history.locator('.axis').innerText(),/近 14 天/);
+       const guide=history.locator('details');
+       await guide.locator('summary').click();
+       assert.match(await guide.innerText(),/gpt-6\.3-astra/);
+       // A background scan can change only history while this session is idle.
+       h.week.total+=1;await update();
+       assert.equal(await guide.evaluate(x=>x.open),true);
+       assert.match(await history.innerText(),new RegExp(h.week.total.toLocaleString('en-US')));
+       h.week.total-=1;await update();
+       await guide.locator('summary').click();
      }
      if(key==='fp'||key==='five'){
        await menu(key).locator('button:not(.exit,.activate)').click();
@@ -61,25 +95,26 @@ try{
    }
  }
  // Documentation only. Show three independent popovers side by side, using synthetic data.
- await p.setViewportSize({width:1120,height:894});await p.waitForTimeout(120);
+ await p.setViewportSize({width:1120,height:966});await p.waitForTimeout(120);
  await p.evaluate(()=>{
    const host=document.getElementById('codex-antigrative-dashboard');
    const root=host.shadowRoot;
+   root.activeElement?.blur();
    const preview=document.createElement('div');preview.id='sample';
    preview.style.cssText='position:fixed;inset:0;pointer-events:none';
-   for(const [i,key] of ['kind','five','cache'].entries()){
+   for(const [i,key] of ['total','five','cache'].entries()){
      const clone=root.getElementById('panel-'+key).cloneNode(true);
      clone.removeAttribute('id');clone.hidden=false;
-     clone.style.cssText='bottom:162px;left:'+(44+i*352)+'px;max-height:684px';
+     clone.style.cssText='bottom:162px;left:'+(44+i*352)+'px;max-height:728px';
      clone.querySelector('.exit').remove();
-     if(key==='kind')clone.querySelector('details').open=true;
+     if(key==='total')clone.querySelector('details').open=true;
      if(key==='five'){clone.querySelector('textarea').value='继续剩余步骤，完成后运行测试。'}
      preview.append(clone);
    }
    root.append(preview);
    const label=document.createElement('div');
    label.style.cssText='position:fixed;top:23px;left:45px;right:45px;display:flex;justify-content:space-between;align-items:baseline;font-size:18px;font-weight:600;letter-spacing:-.3px';
-   label.textContent='Codex Dashboard  3.2';
+   label.textContent='Codex Dashboard  3.3';
    const info=document.createElement('span');info.style.cssText='font-size:12px;color:#a1a1a1;font-weight:400';
    info.textContent='独立面板预览    ·    示例数据';label.append(info);
    preview.append(label);
@@ -105,7 +140,7 @@ try{
    title.textContent='Codex Dashboard   /   聊天种类';
    title.style.cssText='position:fixed;top:32px;left:44px;font-size:19px;letter-spacing:-.4px;font-weight:600';
    const tag=document.createElement('div');
-   tag.textContent='3.2    ·    示例数据';
+   tag.textContent='3.3    ·    示例数据';
    tag.style.cssText='position:fixed;top:40px;right:44px;color:#aaa;font-size:12px';
    samples.append(title,tag);
    for(const [i,chat] of profiles.entries()){

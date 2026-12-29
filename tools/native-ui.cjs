@@ -100,6 +100,23 @@ try{
  assert.equal(await root.locator('#panel-kind .route').count(),8);
  const rect=await root.locator('#panel-kind').boundingBox();
  assert(rect.y+rect.height<=862/1.5);
+ // A cloud conversation still has local history in the shared panel.
+ assert.equal(await root.locator('.metric').count(),8);
+ assert.equal(await root.locator('#panel-history').count(),0);
+ await send({update:['cloud-x',cloud,{...h,loading:true},report,{},{}]});
+ await button('total').click();
+ const usage=root.locator('#panel-total');
+ assert.match(await usage.innerText(),/正在汇总本地会话/);
+ const totals={total:3210,input:3100,cached:2800,output:110,usd:1.23};
+ const snapshot={...h,current:{usd:99},sessions:2,all:totals,today:totals,week:totals};
+ await send({update:['cloud-x',cloud,snapshot,report,{},{}]});
+ assert.match(await usage.locator('.usage-session').innerText(),/≈ 1,542/);
+ assert.match(await usage.locator('.usage-session').innerText(),/ChatGPT 云端/);
+ assert.doesNotMatch(await usage.innerText(),/\$99/);
+ assert.match(await usage.locator('.usage-history').innerText(),/3,210/);
+ assert.match(await usage.locator('.usage-history').innerText(),/\$1\.23/);
+ assert.equal(await usage.evaluate(e=>e.scrollWidth>e.clientWidth),false);
+ await send({update:['cloud-x',cloud,{...h,retention:{threads:2,n:5,typical:600000,bins:[{n:5,hits:4,label:'5–15 分'}]}},report,{},{}]});
  await button('cache').click();assert.match(await root.locator('#panel-cache').innerText(),/约 10 分钟/);
  assert.equal(await root.locator('#panel-cache .reuse').count(),1);
  await button('five').click();assert.match(await root.locator('#panel-five').innerText(),/3 个会话/);
@@ -116,6 +133,9 @@ try{
  const detail=await root.locator('#panel-kind').innerText();
  assert.match(detail,/Codex Cloud/);assert.match(detail,/hostId=durable/);
  assert.doesNotMatch(detail,/ChatGPT 历史同步/);
+ await button('total').click();
+ assert.match(await usage.locator('.usage-session').innerText(),/Codex Cloud/);
+ assert.doesNotMatch(await usage.innerText(),/ChatGPT 云端/);
  await button('five').click();assert.equal(await root.locator('#panel-five textarea').count(),0);
  await send({dismiss:true});
  const states=await p.evaluate(()=>window.jobs.filter(m=>m.regions).map(m=>m.regions.length));

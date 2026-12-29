@@ -1,6 +1,6 @@
 {
   "name": "codex-dashboard",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "Windows 桌面输入栏用量、聊天种类、缓存保留预测和同模型指纹。",
   "author": {"name": "Codex Dashboard contributors"},
   "homepage": "https://github.com/lyfiiu/codex-dashboard",

@@ -1,12 +1,11 @@
 // Construct only text nodes from dynamic data, never markup from a conversation.
 module.exports=function makeDashboardViews(doc){
-  const names={kind:'聊天种类',speed:'输出速度',total:'会话用量',cache:'缓存命中率',history:'历史用量',fp:'模型指纹',five:'5 小时额度',week:'每周额度',context:'上下文窗口'};
+  const names={kind:'聊天种类',speed:'输出速度',total:'用量',cache:'缓存命中率',fp:'模型指纹',five:'5 小时额度',week:'每周额度',context:'上下文窗口'};
   const path={
     kind:'M4 5h16v11H9l-5 4z',
     speed:'M2 17a10 10 0 1 1 20 0M12 14l5-6M11 15a1 1 0 1 0 2 0a1 1 0 1 0-2 0',
     total:'M3 7l9-4 9 4-9 4-9-4zm0 5 9 4 9-4M3 17l9 4 9-4',
     cache:'M4 10V4m0 6h6M4 10a8 8 0 1 1 1 7M9 14l2 2 5-6',
-    history:'M4 20V10m5 10V4m6 16V8m5 12V13',
     fp:'M4 6a9 9 0 0 1 16 5v3M3 12v-1m4 8c1-2 1-5 1-7a4 4 0 0 1 8 0c0 3 0 6-1 9m-4 0c1-3 1-6 1-9M4 17l1-6m14 7v1',
     close:'M6 6l12 12M18 6L6 18'
   };
@@ -74,13 +73,14 @@ module.exports=function makeDashboardViews(doc){
     const b=make(a,'i');
     b.style.width=Math.min(100,Math.max(0,(f||0)*100))+'%';b.style.background=color(tone);
   }
-  function segments(p,values,percentages=false){
+  function segments(p,values,percentages=false,compact=false){
     const list=values.filter(([,n])=>finite(n)&&n>0),sum=list.reduce((a,[,n])=>a+n,0);
     if(!sum)return note(p,'等待下一次用量记录');
     const a=make(p,'div','track');
+    const legend=compact?make(p,'div','usage-legend'):p;
     for(const [k,n,c] of list){
       const b=make(a,'i');b.style.flex=String(n);b.style.background=color(c);b.title=k+' '+pct(n/sum);
-      row(p,k,(percentages?pct(n/sum)+'   ·   ':'')+count(n),c);
+      row(legend,k,(percentages?pct(n/sum)+'   ·   ':'')+count(n),c);
     }
   }
   function series(p,points,key,tone,unit){
@@ -196,6 +196,82 @@ module.exports=function makeDashboardViews(doc){
     }
     note(p,'复用按命中上次输入的一半以上统计');
   }
+  function usagePanel(p,s,h,remote,type){
+    const session=make(p,'div','usage-session');
+    if(remote){
+      big(session,finite(s.visible)?'≈ '+count(s.visible):'—','可见文字 · Token 估算');
+      row(session,'当前会话',type);row(session,'模型选择',s.model||s.chat?.mode);
+    }else{
+      const t=s.totals||{},cost=h?.current;
+      const title=make(session,'div','section-title','当前会话');
+      if(finite(s.calls))make(title,'span','dim',count(s.calls)+' 次调用');
+      const top=make(session,'div','usage-top');
+      big(top,count(t.total),'Token');
+      const price=make(top,'div','usage-cost');
+      make(price,'span','dim','API 等价费用');
+      make(price,'strong','',!h||h.loading&&!cost?.total?'计算中…':money(cost?.usd));
+      segments(session,[[finite(t.cached)?'未缓存输入':'全部输入',t.input-(t.cached??0),'blue'],
+        ['缓存输入',t.cached,'teal'],['输出',t.output,'purple']],false,true);
+      row(session,'本轮消耗',count(s.turn));
+      row(session,'最近调用',count(s.last?.total));
+      if(h?.rates){
+        const r=h.rates;
+        row(session,'每百万 Token','入 $'+r.input+' · 缓 $'+r.cached+' · 出 $'+r.output);
+      }
+      if(cost?.unpriced)note(session,short(cost.unpriced)+' Token 未定价','warn');
+    }
+    const history=make(p,'div','usage-history');
+    section(history,'本机历史',finite(h?.sessions)?count(h.sessions)+' 个会话':'');
+    if(!h||h.loading&&!h.all?.total){note(history,'正在汇总本地会话…');return}
+    if(h.days?.length){
+      const chart=make(history,'div','plot');
+      const axis=make(history,'div','axis');
+      const reset=()=>{
+        axis.replaceChildren();
+        make(axis,'span','',h.days[0].date.slice(5));
+        make(axis,'span','','近 '+h.days.length+' 天');
+        make(axis,'span','','今天');
+      };
+      reset();chart.onpointerleave=reset;
+      const peak=Math.max(1,...h.days.map(d=>d.total));
+      for(const day of h.days){
+        const slot=make(chart,'span');
+        const col=make(slot,'i');
+        col.style.height=Math.max(3,day.total/peak*100)+'%';
+        if(!day.total)col.style.background=color('rail');
+        slot.onpointerenter=()=>{
+          axis.replaceChildren();
+          make(axis,'span','',day.date.slice(5));
+          make(axis,'span','',count(day.total)+' Token');
+          make(axis,'span','',money(day.usd));
+        };
+      }
+    }
+    const table=make(history,'table','usage-table');
+    const header=make(make(table,'thead'),'tr');
+    for(const label of ['时段','Token','API 等价费用'])make(header,'th','',label);
+    const body=make(table,'tbody');
+    for(const [label,period] of [['今日',h.today],['近 7 天',h.week],['累计',h.all]]){
+      const tr=make(body,'tr');
+      make(tr,'th','',label).scope='row';
+      make(tr,'td','',count(period?.total));
+      make(tr,'td','',money(period?.usd));
+    }
+    const more=make(history,'details','guide');
+    make(more,'summary','','历史构成'+(h.models?.length?'与模型分布':''));
+    row(more,'输入 / 缓存',count(h.all?.input)+' / '+count(h.all?.cached));
+    row(more,'输出',count(h.all?.output));
+    if(h.models?.length){
+      section(more,'模型分布','按 Token');
+      for(const m of h.models.slice(0,4)){
+        row(more,m.model,short(m.total));
+        rail(more,m.total/(h.all?.total||1),'blue');
+      }
+    }
+    if(h.skipped||h.all?.unpriced||h.pricesInvalid)note(history,[
+      h.skipped?'跳过 '+h.skipped+' 份记录':'',h.all?.unpriced?short(h.all.unpriced)+' Token 未定价':'',h.pricesInvalid?'自定义费率无效':''].filter(Boolean).join(' · '),'warn');
+    if(h.loading)note(history,'同步中…');
+  }
   function render(key,p,data,action){
     const {s,h,resume,activation}=data;
     const report=!data.report?.model||data.report.model===s.model&&(!data.report.provider||data.report.provider===s.provider)?data.report:null;
@@ -206,7 +282,9 @@ module.exports=function makeDashboardViews(doc){
     const type=s.chat?.label||(s.kind==='cloud'?'ChatGPT 云端':remote?'待识别会话':'Codex Local');
     if(key==='kind'){
       chatInfo(p,s,type,remote);
-    }else if(remote&&['speed','context','cache','total'].includes(key)){
+    }else if(key==='total'){
+      usagePanel(p,s,h,remote,type);
+    }else if(remote&&['speed','context','cache'].includes(key)){
       if(key==='cache'){
         row(p,'会话命中率','未返回用量');row(p,'当前模型',s.model||s.chat?.mode);
         retention(p,h?.retention);
@@ -222,18 +300,6 @@ module.exports=function makeDashboardViews(doc){
       row(p,'近期平均',rates.length?(rates.reduce((a,b)=>a+b,0)/rates.length).toFixed(1)+' t/s':'—');
       row(p,'最近完成轮首字延迟',finite(s.ttft)?(s.ttft/1000).toFixed(2)+' 秒':'—');
       row(p,'上次调用输出',count(l.output)+' Token');
-    } else if(key==='total'){
-      big(p,count(t.total),'Token');
-      segments(p,[[finite(t.cached)?'未缓存输入':'全部输入',t.input-(t.cached??0),'blue'],['缓存输入',t.cached,'teal'],['输出',t.output,'purple']]);
-      section(p,'当前会话',s.calls+' 次调用');
-      row(p,'本轮消耗',count(s.turn));
-      row(p,'最近调用',count(l.total));
-      row(p,'API 等价费用',h?.loading&&!h?.current?.total?'计算中…':money(h?.current?.usd));
-      if(h?.current?.unpriced)note(p,short(h.current.unpriced)+' Token 未定价');
-      if(h?.rates){
-        const r=h.rates;
-        row(p,'每百万 Token','入 $'+r.input+' · 缓 $'+r.cached+' · 出 $'+r.output);
-      }
     } else if(key==='cache'){
       big(p,pct(t.cache),'会话累计');
       rail(p,t.cache,'teal');
@@ -260,33 +326,6 @@ module.exports=function makeDashboardViews(doc){
         row(p,'压缩前 → 下次调用',count(s.before)+' → '+count(s.after));
         if(s.before>s.after&&finite(s.after))row(p,'净减少',count(s.before-s.after)+' Token');
       }
-    } else if(key==='history'){
-      if(!h||h.loading&&!h.all?.total){note(p,'正在汇总本地会话…');return}
-      big(p,short(h.all?.total),'Token · '+count(h.sessions)+' 个本地会话');
-      row(p,'历史 API 等价费用',money(h.all?.usd));
-      if(!remote)row(p,'当前会话',short(h.current?.total??s.totals?.total)+'  ·  '+money(h.current?.usd));
-      if(h.days?.length){
-        const chart=make(p,'div','plot');
-        const peak=Math.max(1,...h.days.map(d=>d.total));
-        for(const day of h.days){
-          const col=make(chart,'i');
-          col.style.height=Math.max(3,day.total/peak*100)+'%';
-          if(!day.total)col.style.background=color('rail');
-          col.title=day.date+' · '+count(day.total)+' Token · '+money(day.usd);
-        }
-        const axis=make(p,'div','axis');make(axis,'span','',h.days[0].date.slice(5));make(axis,'span','','近 14 天');make(axis,'span','','今天');
-      }
-      row(p,'今日',short(h.today?.total)+'  ·  '+money(h.today?.usd));
-      row(p,'近 7 天',short(h.week?.total)+'  ·  '+money(h.week?.usd));
-      section(p,'历史合计','Token');
-      row(p,'全部消耗',count(h.all?.total));row(p,'输入 / 缓存',short(h.all?.input)+' / '+short(h.all?.cached));row(p,'输出',count(h.all?.output));
-      if(h.models?.length){
-        section(p,'模型分布','按 Token');
-        for(const m of h.models.slice(0,4)){row(p,m.model,short(m.total));rail(p,m.total/h.all.total,'blue')}
-      }
-      if(h.skipped||h.all?.unpriced||h.pricesInvalid)note(p,[
-        h.skipped?'跳过 '+h.skipped+' 份记录':'',h.all?.unpriced?short(h.all.unpriced)+' Token 未定价':'',h.pricesInvalid?'自定义费率无效':''].filter(Boolean).join(' · '),'warn');
-      if(h.loading)note(p,'同步中…');
     } else if(key==='fp'){
       const mismatch=s.mismatch;
       make(p,'span','badge '+(mismatch?'warn':''),remote?'缺少当前调用记录':s.awaitingRecord?'等待本轮返回记录':mismatch?'型号记录不一致':s.requested&&s.reported?'请求与记录型号一致':'缺少型号记录');

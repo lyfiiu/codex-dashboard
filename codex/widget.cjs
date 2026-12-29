@@ -52,16 +52,18 @@ module.exports=function installDashboard(createTheme,createViews,css){
     const filter=selected==='kind'?[s.kind,s.chat,s.model,s.visible,s.running]:selected==='fp'?[s.requested,s.reported,s.fp,s.provider,s.effort,s.reading,report,h?.style,h?.evidence,s.awaitingRecord]:
       selected==='five'||selected==='week'?[s.limits,s.limitAt,h?.windows,resume,activation, Math.floor(Date.now()/60000)]:
       selected==='cache'?[s.at,s.cache,h?.retention]:
-      selected==='history'?[h]:[s.visible,s.at,s.total,s.ttft,s.context,s.turn,s.partial,s.reading,s.compactions,h?.current?.usd];
+      selected==='total'?[s.kind,s.chat?.label,s.chat?.mode,s.model,s.visible,s.totals,s.calls,s.turn,s.last?.total,s.partial,s.reading,
+        h?.current,h?.rates,h?.days,h?.today,h?.week,h?.all,h?.models,h?.sessions,h?.loading,h?.skipped,h?.pricesInvalid]:[s.visible,s.at,s.total,s.ttft,s.context,s.turn,s.partial,s.reading,s.compactions,h?.current?.usd];
     const rev=JSON.stringify(filter);
     if(!queued && rev!==view.rev&&!(root.activeElement?.matches('textarea')&&!resume?.enabled)){
       const before=view.panel.scrollTop;
       const expanded=view.body.querySelector('details')?.open;
       const focused=view.body.contains(root.activeElement);
+      const summaryFocus=focused&&root.activeElement.matches('summary');
       view.body.replaceChildren();render(selected,view.body,data,send);view.rev=rev;
       const details=view.body.querySelector('details');
       if(details&&expanded)details.open=true;
-      if(focused)view.body.querySelector('button')?.focus({preventScroll:true});
+      if(focused)view.body.querySelector(summaryFocus?'summary':'button')?.focus({preventScroll:true});
       view.panel.scrollTop=before;
     }
     for(const el of view.panel.querySelectorAll('[data-until]'))el.textContent=duration(Number(el.dataset.until));
@@ -169,8 +171,10 @@ module.exports=function installDashboard(createTheme,createViews,css){
       return w&&w.end>Date.now()&&Number.isFinite(w.used)?Math.max(0,Math.round(100-w.used))+'%':'—';
     };
     const labels={kind:s.chat?.short||(s.kind==='cloud'?'云端':s.kind&&s.kind!=='local'?'待识别':'本地'),speed:Number.isFinite(s.rate)?s.rate.toFixed(1):'—',total:s.total,cache:s.cache,
-      history:s.kind==='local'&&Number.isFinite(h?.current?.usd)?money(h.current.usd):'',fp:'',five:limit(300),week:limit(10080),context:''};
-    if(s.kind&&s.kind!=='local')labels.total=s.visible?'≈'+Math.round(s.visible):'—';
+      fp:'',five:limit(300),week:limit(10080),context:''};
+    if(s.kind&&s.kind!=='local')labels.total=Number.isFinite(s.visible)?'≈'+Math.round(s.visible):'—';
+    const estimate=s.kind==='local'&&Number.isFinite(s.totals?.total)&&Number.isFinite(h?.current?.usd)&&
+      !(h.loading&&!h.current.total)?money(h.current.usd):'';
     const ctx=entries.get('context');
     if(!ctx.glyph.childNodes.length||ctx.fraction!==s.fraction){
       ctx.glyph.replaceChildren();ring(ctx.glyph,s.fraction);ctx.fraction=s.fraction;
@@ -181,12 +185,16 @@ module.exports=function installDashboard(createTheme,createViews,css){
     entries.get('fp').button.dataset.tone=s.mismatch||sampled==='疑似差异'?'warn':sampled==='行为相符'||s.fp&&!s.awaitingRecord||observed?'ok':'';
     entries.get('five').button.dataset.tone=resume?.enabled?'ok':parseFloat(labels.five)<=10?'warn':'';
     entries.get('week').button.dataset.tone=parseFloat(labels.week)<=10?'warn':'';
-    const signature=JSON.stringify([space,labels]);
+    const signature=JSON.stringify([space,labels,estimate]);
     if(signature!==strip.dataset.layout){
       strip.dataset.layout=signature;strip.className='strip';
       for(const [k,item] of entries){
         item.value.textContent=labels[k];item.value.hidden=!labels[k];
         if(k==='speed')item.unit.hidden=false;
+        if(k==='total'){
+          item.unit.textContent=estimate;
+          item.unit.hidden=!estimate;
+        }
       }
       for(const k of ['speed','total','cache']){
         if(strip.scrollWidth>space&&labels[k]==='—'){
@@ -194,7 +202,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
           entries.get(k).unit.hidden=true;
         }
       }
-      if(strip.scrollWidth>space)entries.get('history').value.hidden=true;
+      if(strip.scrollWidth>space)entries.get('total').unit.hidden=true;
       if(strip.scrollWidth>space)strip.classList.add('compact');
       if(strip.scrollWidth>space)entries.get('speed').unit.hidden=true;
       for(const k of ['speed','cache','total','week','five']){

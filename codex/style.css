@@ -40,6 +40,7 @@ button:disabled{cursor:default;opacity:.6}
 .draft:focus{border-color:var(--blue)}
 .draft:disabled{opacity:.65}
 .metric .small{color:var(--hint);font-size:10px;margin-left:-2px}
+.metric[data-id=total] .small{margin-left:1px;font-size:11px;color:var(--sub)}
 .strip.compact .metric{padding-inline:3px;gap:3px;font-size:11.5px}
 .strip.mini .metric{min-width:24px;font-size:11px}
 .menu{width:min(328px,calc(100vw - 20px));border-radius:16px;padding:13px 15px 14px;
@@ -66,9 +67,12 @@ button:disabled{cursor:default;opacity:.6}
 .rail{height:6px;background:var(--rail);border-radius:4px;overflow:hidden;margin:6px 0 9px}
 .rail i{display:block;height:100%;border-radius:4px}
 .trend{width:100%;height:56px;display:block;margin:8px 0 3px}
-.plot{display:flex;align-items:flex-end;gap:4px;height:64px;margin-top:8px}
-.plot i{flex:1;min-width:1px;border-radius:3px 3px 1px 1px;background:var(--blue);opacity:.55;cursor:default}
-.plot i:last-child,.plot i:hover{opacity:1}
+.plot{display:flex;height:48px;margin:9px -2px 0}
+.plot span{display:flex;align-items:flex-end;flex:1;min-width:0;padding:0 2px}
+.plot i{flex:1;border-radius:3px 3px 1px 1px;background:var(--blue);opacity:.55}
+.plot span:last-child i{background:var(--teal);opacity:1}
+.plot span:hover i{opacity:1}
+.plot span:hover{background:var(--hover);border-radius:4px}
 .axis{display:flex;justify-content:space-between;font-size:10.5px;color:var(--sub);margin:3px 0 5px}
 .inline{gap:15px}
 .dial{width:76px;height:76px;display:grid;place-items:center;position:relative;flex:none}
@@ -77,6 +81,23 @@ button:disabled{cursor:default;opacity:.6}
 .facts{flex:1;min-width:0}
 .chips{gap:5px;flex-wrap:wrap;padding-bottom:2px}
 .badge{background:var(--hover);border-radius:6px;padding:3px 7px;font-size:11.5px;font-weight:500}
+.usage-top{display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.usage-top .big{font-size:24px;overflow-wrap:anywhere;min-width:0}
+.usage-cost{display:grid;text-align:right;line-height:1.3;gap:2px}
+.usage-cost strong{font-size:15px;font-weight:550}
+.usage-session .track{margin:11px 0 8px}
+.usage-legend{display:flex;justify-content:space-between;gap:5px;flex-wrap:wrap;margin-bottom:12px}
+.usage-legend .row{display:grid;gap:1px;margin:0}
+.usage-legend .key{font-size:11px;gap:5px}
+.usage-legend .value{text-align:left;font-size:12px;font-weight:550}
+.usage-table{border-collapse:collapse;table-layout:fixed;width:100%;font-size:12px;margin-top:8px}
+.usage-table th,.usage-table td{padding:3px 0;text-align:right;font-weight:450;overflow-wrap:anywhere}
+.usage-table th{color:var(--sub)}
+.usage-table thead th{font-size:11px}
+.usage-table th:first-child{width:22%;text-align:left}
+.usage-table tbody tr:last-child>*{color:var(--ink);font-weight:600}
+.usage-history .guide{margin-top:9px}
+.usage-history .row .key{max-width:64%;overflow-wrap:anywhere}
 .projection{margin:9px 0 11px}
 .projection svg{display:block}
 .guide{border-top:1px solid var(--line);margin-top:12px;padding-top:10px;font-size:11.5px}
