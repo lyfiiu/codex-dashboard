@@ -48,7 +48,13 @@ function attach(){
           this.id=data.update[0];api.poll();api.update(...data.update);
           post({rendered:api.inspect()});
         }
-        queue();
+        // A hidden WebView can suspend animation frames. Bootstrap the
+        // toolbar synchronously so the host can show its first region.
+        if(root.querySelector('.menu:not([hidden])'))queue();
+        else{
+          if(frame!==null)cancelAnimationFrame(frame);
+          clip();
+        }
       });
       post({ready:true});
     }

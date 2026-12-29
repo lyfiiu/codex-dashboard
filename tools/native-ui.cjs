@@ -28,7 +28,16 @@ try{
  const report={model:'test',state:'行为相符',provider:'openai'};
  const refresh=(message='待确认')=>send({update:[id,local,h,report,{canArm:true,message},{canArm:true,model:'test',message:'仅一次'}]});
  await send({layout:{left:240,right:1080,cy:1080,dark:true}});
+ // WinForms keeps WebView2 hidden until the first valid toolbar cutout.
+ // Freeze animation frames to reproduce its initial hidden state.
+ await p.evaluate(()=>{
+   window.originalFrame=window.requestAnimationFrame;
+   window.requestAnimationFrame=()=>-1;
+   window.jobs.length=0;
+ });
  await refresh();
+ assert(await p.evaluate(()=>window.jobs.some(m=>m.regions?.length===1)),'toolbar needs a first region before rAF');
+ await p.evaluate(()=>{window.requestAnimationFrame=window.originalFrame});
  const root=p.locator('#codex-antigrative-dashboard');
  const button=name=>root.locator('[data-id='+name+']');
  // The WebView and native cutout must be stationary even on the first
