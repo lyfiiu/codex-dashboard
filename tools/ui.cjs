@@ -177,8 +177,15 @@ try{
    await p.setViewportSize({width,height:630});await p.waitForTimeout(140);
    const r=await bar.boundingBox(),first=await p.locator('footer button').first().boundingBox(),last=await p.locator('footer .right').boundingBox();
    console.log(width,r?.width,'space',last.x-first.x-first.width);
-   if(!r){assert(last.x-first.x-first.width<40);continue}
-   assert(r.x>=first.x+first.width&&r.x+r.width<=last.x);
+   assert(r&&r.x>=0&&r.x+r.width<=width);
+   const editor=await p.locator('.ProseMirror').boundingBox();
+   if(last.x-first.x-first.width<122)assert(r.y+r.height<=editor.y);
+   else assert(r.x>=first.x+first.width&&r.x+r.width<=last.x);
+   for(const key of ['five','week']){
+     const n=btn(key).locator('.number');
+     assert(await n.isVisible());assert.match(await n.innerText(),/^\d+%$/);
+     const b=await n.boundingBox();assert(b.x>=r.x&&b.x+b.width<=r.x+r.width);
+   }
  }
  await p.setViewportSize({width:860,height:600});await p.waitForTimeout(120);
  await btn('context').click();

@@ -1,8 +1,10 @@
-# Codex Dashboard 3.6
+# Codex Dashboard 3.6.1
 
-Windows 版 Codex 输入栏的八个面板。从桌面 **Codex Dashboard** 快捷方式启动。悬停看详情，点击固定，用左右方向键切换，按 Esc 关闭。窄窗口可以横向滚动。
+Windows 版 Codex 输入栏的八个面板。从桌面 **Codex Dashboard** 快捷方式启动。悬停看详情，点击固定，用左右方向键切换，按 Esc 关闭。窄窗口和文档浮窗优先保留 **5h、7d 的剩余百分比**。其他指标随可用宽度收起或恢复。
 
 ![用量、5 小时额度与缓存保留。并排展示使用模拟数据，实际每次展开一项](codex/preview.png)
+
+![文档浮窗中 5h 与 7d 都剩余 100% 时的布局，使用模拟数据](codex/compact-quotas.png)
 
 ## 安装与升级
 

@@ -22,8 +22,7 @@ button{font:inherit;color:inherit;background:none;appearance:none;cursor:pointer
 button:focus-visible{outline:2px solid var(--blue)}
 button:disabled{cursor:default;opacity:.6}
 .strip,.menu{position:fixed;pointer-events:auto;-webkit-app-region:no-drag;user-select:none}
-.strip{display:flex;align-items:center;gap:1px;height:28px;white-space:nowrap;overflow-x:auto;scrollbar-width:none}
-.strip::-webkit-scrollbar{display:none}
+.strip{display:flex;align-items:center;gap:1px;width:max-content;height:28px;white-space:nowrap}
 .metric{display:flex;align-items:center;justify-content:center;flex:none;height:26px;padding:0 5px;
   gap:4px;border-radius:7px;font-size:12px;font-weight:450;color:var(--sub);line-height:1}
 .metric:hover,.metric[aria-expanded=true],.exit:hover{color:var(--ink);background:var(--hover)}
@@ -38,7 +37,9 @@ button:disabled{cursor:default;opacity:.6}
 .metric .small{color:var(--hint);font-size:10px;margin-left:-2px}
 .metric[data-id=total] .small{margin-left:1px;font-size:11px;color:var(--sub)}
 .strip.compact .metric{padding-inline:3px;gap:3px;font-size:11.5px}
-.strip.mini .metric{min-width:24px;font-size:11px}
+.strip.mini .metric{min-width:24px}
+.strip.mini .metric:is([data-id=five],[data-id=week]){min-width:52px}
+.strip.quotas .metric:is([data-id=five],[data-id=week]){min-width:0;padding-inline:2px;gap:2px}
 .menu{width:min(328px,calc(100vw - 20px));border-radius:16px;padding:13px 15px 14px;
   background:var(--paper);box-shadow:0 1px 3px #0000000a,0 8px 32px #00000020,0 0 0 1px var(--line);
   overscroll-behavior:contain;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--rail) transparent}

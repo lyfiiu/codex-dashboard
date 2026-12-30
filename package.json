@@ -1,6 +1,6 @@
 {
   "name": "codex-dashboard",
-  "version": "3.6.0",
+  "version": "3.6.1",
   "private": true,
   "description": "Local usage panels for the Codex Windows desktop composer",
   "license": "MIT",

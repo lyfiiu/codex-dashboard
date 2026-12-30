@@ -91,7 +91,7 @@ module.exports=function desktopView(createDialog,createComposer){
       for(const r of range.getClientRects())if(r.width>1&&r.bottom>=cy-15&&r.top<=cy+15)left=Math.max(left,r.right+10);
       if(editor.tagName==='TEXTAREA')left=right;
     }
-    if(!Number.isFinite(left)||right-left<110){
+    if(!Number.isFinite(left)||right-left<122){
       // Compact rows do not have room for buttons. Stay clear of notices
       // and keep the original editor and every native action unobstructed.
       let above=Math.min(rect.top,edit.top);

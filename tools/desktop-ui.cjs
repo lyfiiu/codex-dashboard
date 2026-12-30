@@ -125,9 +125,65 @@ const fixture='<style>html{color-scheme:dark;background:#171717;--color-token-bg
   await run({wake:true});assert.equal(await modal.count(),0);
   assert.equal((await update()).rendered.visible,true);
   assert.equal(await page.evaluate(()=>typeof window.codexDock),'undefined');
+  // Reproduce the single-line document composer, including its space for
+  // elapsed time and the three native controls to the right of the metrics.
   await page.evaluate(()=>{
     const bar=document.querySelector('form');
-    bar.className='inline';
+    document.documentElement.className='dark';
+    document.documentElement.style.cssText='background:#171717;color-scheme:dark;--color-token-bg-primary:#202020;--color-token-text-primary:#eee;--color-token-text-secondary:#bcbcbc';
+    bar.style.cssText='display:flex;align-items:center;gap:4px;padding:6px 8px;width:544px;border-radius:24px;background:#2c2c2c;position:relative;left:50%;transform:translateX(-50%)';
+    bar.innerHTML='<button type="button">＋</button><div contenteditable="true" class="ProseMirror"><span>处理中，已用时 15分 2秒</span></div><button type="button" aria-label="编辑器选项"><svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" fill="none"><path d="M3 7h11m6 0h1M3 17h3m6 0h9"/><circle cx="17" cy="7" r="3"/><circle cx="9" cy="17" r="3"/></svg></button><button type="button" aria-label="听写"><svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" fill="none"><rect x="8" y="2" width="8" height="13" rx="4"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg></button><button type="button" aria-label="停止">■</button>';
+    for(const button of bar.querySelectorAll('button'))button.style.cssText='display:grid;place-items:center;width:32px;min-width:32px;height:32px;padding:0;color:white;background:none;font-size:17px';
+    bar.lastElementChild.style.cssText+=';background:white;color:#222;font-size:12px';
+    const editor=bar.querySelector('.ProseMirror');
+    editor.style.cssText='flex:1;padding:0;white-space:nowrap;font:14px "Segoe UI";color:#999;overflow:hidden';
+    editor.firstChild.style.cssText='display:inline-block;width:249px';
+  });
+  await page.waitForTimeout(80);
+  const small=await run();
+  const week=root.locator('[data-id=week]');
+  const snapshot=async(left5,left7)=>{
+    const state={...s,fraction:.35,limits:s.limits.map((w,i)=>({...w,used:100-(i?left7:left5)}))};
+    const packet={revision:small.revision,update:[id,state,{},null,options,{}]};
+    const {rendered}=await run(packet);
+    for(const [button,value] of [[five,left5],[week,left7]]){
+      assert(await button.isVisible());assert(await button.locator('.number').isVisible());
+      assert.equal(await button.locator('.number').innerText(),value+'%');
+    }
+    const strip=root.locator('.strip');
+    assert(await strip.evaluate(el=>el.scrollWidth===el.clientWidth&&el.scrollLeft===0));
+    const [r,edit,native]=await Promise.all([strip.boundingBox(),page.locator('.ProseMirror span').boundingBox(),
+      page.getByLabel('编辑器选项').boundingBox()]);
+    if(r.y+r.height>edit.y)assert(r.x>=edit.x+edit.width&&r.x+r.width<native.x);
+    return rendered;
+  };
+  await snapshot(0,7);
+  const tight=await snapshot(100,100);
+  assert.deepEqual(tight.items,['five','week','context']);
+  assert(tight.width<=135);
+  await page.waitForTimeout(160);
+  const box=await page.locator('form').boundingBox();
+  await page.screenshot({clip:{x:box.x-14,y:box.y-14,width:box.width+28,height:box.height+28},path:'ui-results/compact-quotas.png'});
+  await five.click();
+  assert(await root.locator('#panel-five').isVisible());
+  await five.press('ArrowRight');assert(await root.locator('#panel-week').isVisible());
+  await week.press('ArrowLeft');assert(await root.locator('#panel-five').isVisible());
+  await page.keyboard.press('Escape');
+  const setSpace=async extra=>{
+    await page.locator('form').evaluate((el,n)=>el.style.width=544+n+'px',extra);
+    await page.waitForTimeout(60);
+  };
+  await setSpace(360);assert.equal((await snapshot(36,74)).items.length,8);
+  await root.locator('[data-id=speed]').click();
+  await setSpace(-12);assert.deepEqual((await snapshot(100,100)).items,['five','week']);
+  assert.equal(await root.locator('.menu:visible').count(),0);
+  await five.press('ArrowLeft');assert(await root.locator('#panel-week').isVisible());
+  await page.keyboard.press('Escape');
+  await setSpace(-70);await snapshot(100,100);
+  await setSpace(360);assert.equal((await snapshot(100,100)).items.length,8);
+  await page.evaluate(()=>{
+    const bar=document.querySelector('form');
+    bar.removeAttribute('style');bar.className='inline';
     bar.innerHTML='<button type="button">＋</button><div contenteditable="true" class="ProseMirror"><br></div><button type="button">听写</button><button type="button">发送</button>';
     document.querySelector('[data-above-composer-conversation-id]').remove();
     location.hash='/dots/'+'x'.repeat(64)+'~'+'z'.repeat(32);
@@ -151,6 +207,6 @@ const fixture='<style>html{color-scheme:dark;background:#171717;--color-token-bg
   const alert=await page.locator('[role=alert]').boundingBox();
   assert(rect&&rect.y+rect.height<=alert.y);
   await evaluate(remove);assert.equal(await root.count(),0);
-  console.log('Desktop isolated view, multiline and empty drafts, count, cancellation, Dot, alert and wake passed');
+  console.log('Desktop isolated view, quota priority and resize, multiline and empty drafts, count, cancellation, Dot, alert and wake passed');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

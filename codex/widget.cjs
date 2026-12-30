@@ -26,7 +26,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
     selected=null;pin=false;
   }
   function choose(name,sticky=false){
-    if(!data||strip.hidden)return;
+    if(!data||strip.hidden||entries.get(name)?.button.hidden)return;
     if(selected!==name)dismiss();
     clearTimeout(leave);clearTimeout(hover);
     selected=name;pin=sticky;
@@ -100,7 +100,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
     button.onpointerleave=later;
     button.onclick=()=>pin&&selected===name?dismiss():choose(name,true);
     button.onkeydown=e=>{
-      const keys=[...entries.keys()];
+      const keys=visibleKeys();
       if(['ArrowLeft','ArrowRight'].includes(e.key)){
         e.preventDefault();e.stopPropagation();
         const next=keys[(keys.indexOf(name)+(e.key==='ArrowLeft'?-1:1)+keys.length)%keys.length];
@@ -108,6 +108,9 @@ module.exports=function installDashboard(createTheme,createViews,css){
       }
       if(e.key==='ArrowUp'){e.preventDefault();choose(name,true);view.body.querySelector('button')?.focus()}
     };
+  }
+  function visibleKeys(){
+    return [...entries.keys()].filter(k=>!entries.get(k).button.hidden);
   }
   function detect(){
     if(dock)return dock.id?{current:dock.id}:null;
@@ -131,7 +134,6 @@ module.exports=function installDashboard(createTheme,createViews,css){
     anchor=detect();
     if((anchor?.current??null)!==id){
       id=anchor?.current??null;attempts=1;data=null;queued=null;strip.hidden=true;dismiss();
-      strip.scrollLeft=0;
       for(const view of entries.values())view.rev=null;
     }
     return id;
@@ -156,15 +158,59 @@ module.exports=function installDashboard(createTheme,createViews,css){
     const cy=Math.max(...controls.map(r=>r.top+r.height/2));
     const row=controls.filter(r=>r.top<=cy&&r.bottom>=cy).sort((a,b)=>a.left-b.left);
     const gaps=row.map((r,i)=>[i?row[i-1].right:box.left+5,r.left]).sort((a,b)=>(b[1]-b[0])-(a[1]-a[0]));
-    const [left,right]=gaps[0];return {left,right,cy};
+    const [left,right]=gaps[0];
+    if(right-left<122)return {left:box.left+8,right:box.right-8,cy:box.top-21};
+    return {left,right,cy};
+  }
+  function fit(space,labels,estimate){
+    strip.className='strip';
+    for(const [k,item] of entries){
+      item.button.hidden=false;
+      item.value.textContent=labels[k];item.value.hidden=!labels[k];
+      if(k==='speed')item.unit.hidden=false;
+      if(k==='total'){
+        item.unit.textContent=estimate;
+        item.unit.hidden=!estimate;
+      }
+    }
+    const fits=()=>strip.getBoundingClientRect().width<=space;
+    if(fits())return;
+    const hideValue=k=>{
+      const item=entries.get(k);
+      item.value.hidden=true;item.unit.hidden=true;
+    };
+    for(const k of ['speed','total','cache'])if(labels[k]==='—')hideValue(k);
+    if(fits())return;
+    entries.get('total').unit.hidden=true;
+    if(fits())return;
+    strip.classList.add('compact');
+    if(fits())return;
+    entries.get('speed').unit.hidden=true;
+    for(const k of ['speed','cache','total']){
+      if(fits())return;
+      hideValue(k);
+    }
+    if(fits())return;
+    // Reserve both full quota buttons first. Optional metrics keep their
+    // original ordering, and a long chat label cannot displace either quota.
+    strip.classList.add('mini');
+    const gap=parseFloat(getComputedStyle(strip).columnGap);
+    const widths=new Map([...entries].map(([k,v])=>[k,v.button.getBoundingClientRect().width]));
+    let remaining=space-widths.get('five')-widths.get('week')-gap;
+    for(const k of ['context','kind','total','cache','fp','speed']){
+      const width=widths.get(k)+gap;
+      entries.get(k).button.hidden=width>remaining;
+      if(width<=remaining)remaining-=width;
+    }
+    if(remaining<0)strip.classList.add('quotas');
+    if(open()?.button.hidden)dismiss();
   }
   function layout(){
     const bounds=getGap();
     if(!bounds||!data?.s){strip.hidden=true;dismiss();return}
     const {left,right,cy}=bounds,space=Math.floor(right-left-10);
-    if(space<25||cy>innerHeight||cy<0){strip.hidden=true;dismiss();return}
+    if(cy>innerHeight||cy<0){strip.hidden=true;dismiss();return}
     strip.hidden=false;
-    strip.style.maxWidth=space+'px';
     const {s,h,report,resume}=data;
     const limit=mins=>{
       const w=getWindow(s,h,mins);
@@ -187,36 +233,16 @@ module.exports=function installDashboard(createTheme,createViews,css){
     entries.get('week').button.dataset.tone=parseFloat(labels.week)<=10?'warn':'';
     const signature=JSON.stringify([space,labels,estimate]);
     if(signature!==strip.dataset.layout){
-      strip.dataset.layout=signature;strip.className='strip';
-      for(const [k,item] of entries){
-        item.value.textContent=labels[k];item.value.hidden=!labels[k];
-        if(k==='speed')item.unit.hidden=false;
-        if(k==='total'){
-          item.unit.textContent=estimate;
-          item.unit.hidden=!estimate;
-        }
-      }
-      for(const k of ['speed','total','cache']){
-        if(strip.scrollWidth>space&&labels[k]==='—'){
-          entries.get(k).value.hidden=true;
-          entries.get(k).unit.hidden=true;
-        }
-      }
-      if(strip.scrollWidth>space)entries.get('total').unit.hidden=true;
-      if(strip.scrollWidth>space)strip.classList.add('compact');
-      if(strip.scrollWidth>space)entries.get('speed').unit.hidden=true;
-      for(const k of ['speed','cache','total','week','five']){
-        if(strip.scrollWidth<=space)break;
-        entries.get(k).value.hidden=true;
-      }
-      if(strip.scrollWidth>space)strip.classList.add('mini');
+      strip.dataset.layout=signature;
+      fit(space,labels,estimate);
     }
-    strip.style.left=Math.floor(right-strip.offsetWidth-5)+'px';
-    strip.style.top=Math.round(cy-14)+'px';
+    const width=strip.getBoundingClientRect().width;
+    // Very small legacy host regions can be narrower than the two quotas.
+    const above=width>space;
+    strip.style.left=Math.max(4,Math.floor(Math.min(right,innerWidth)-width-5))+'px';
+    strip.style.top=Math.round(above?Math.max(0,cy-52):cy-14)+'px';
     position();
   }
-  strip.onwheel=e=>{if(strip.scrollWidth>strip.offsetWidth){e.preventDefault();strip.scrollLeft+=e.deltaY||e.deltaX}};
-  strip.onscroll=position;
   const escape=e=>{if(e.key==='Escape'&&selected){e.stopPropagation();dismiss()}};
   const outside=e=>{if(!e.composedPath().includes(host))dismiss()};
   const schedule=()=>{if(!frame)frame=requestAnimationFrame(()=>{frame=null;layout()})};
@@ -253,7 +279,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
       layout();paint();
     },
     inspect(){return {active:!!anchor,visible:!strip.hidden,width:strip.offsetWidth,
-      items:[...entries.keys()],panel:selected,expanded:root.querySelectorAll('.menu:not([hidden])').length}},
+      items:visibleKeys(),panel:selected,expanded:root.querySelectorAll('.menu:not([hidden])').length}},
     dispose(){
       clearTimeout(watch);clearInterval(clock);dismiss();cancelAnimationFrame(frame);observer.disconnect();
       window.removeEventListener('resize',schedule);
