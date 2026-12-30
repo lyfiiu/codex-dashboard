@@ -148,6 +148,60 @@ test('a later quota window cannot stand in for the original failure',async t=>{
   tick('arm',{...blocked,errorAt:now-6*3600_000,limits:[]});
   await wait(5);assert.equal(tick().phase,'cancelled');assert.deepEqual(sent,[]);
 });
+test('idle completed thread can be reserved for just its next task and never sends on success',async t=>{
+  const {ctl,sent}=await setup(t);
+  const state={provider:'openai',turnId,running:false,turnNumber:2,finishedTurn:turnId};
+  assert.equal(ctl.tick({id,state}).canArm,true);
+  assert.equal(ctl.tick({id,state,action:'arm',count:3}).phase,'next');
+  await wait(2);
+  const next={...state,turnNumber:3,turnId:other,running:true};
+  assert.equal(ctl.tick({id,state:next}).phase,'armed');
+  await wait(2);
+  assert.equal(ctl.tick({id,state:next,action:'cancel'}).enabled,false);
+  assert.equal(ctl.tick({id,state,action:'arm'}).phase,'next');
+  await wait(2);assert.equal(ctl.tick({id,state:{...next,running:false,finishedTurn:other}}).enabled,false);
+  assert.deepEqual(sent,[]);
+});
+
+test('three verified quota interruptions resume one at a time, with one immutable draft and a hard cap',async t=>{
+  const calls=[];
+  const {ctl,advance}=await setup(t,{
+    inspect:async()=>({...available,resetAt:now+90_000_000}),
+    send:async(thread,text)=>{calls.push({thread,text});return 'message-'+calls.length},
+    follow:async(thread,previous,current,receipt)=>thread===id&&receipt==='message-'+calls.length
+  });
+  const tick=(state,action)=>ctl.tick({id,state,action,text:'快照',count:3});
+  for(let i=0;i<4;i++){
+    const end=now+18_000_000*i+1000;
+    const state={...blocked,turnId:turnId.slice(0,-1)+i,turnNumber:30+i,started:end-70000,errorAt:end-5000,
+      limitAt:end-6000,limits:[{minutes:300,end,used:100}]};
+    const armed=tick(state,i===0?'arm':undefined);
+    if(i===3){assert.equal(armed.enabled,false);break}
+    await wait(5);assert.equal(calls.length,i);
+    advance(i===0?1500:18_000_000);
+    tick(state);await until(()=>calls.length===i+1);await wait(2);
+    const result=tick(state);
+    if(i<2){assert.equal(result.phase,'submitted');assert.equal(result.remaining,2-i)}
+    else assert.equal(result.phase,'queued');
+  }
+  assert.deepEqual(calls,Array.from({length:3},()=>({thread:id,text:'快照'})));
+});
+
+test('a manual turn, a skipped turn, or a repeated reset stops an armed chain',async t=>{
+  for(const scenario of ['manual','skipped','sameWindow','cancel']){
+    let sends=0;
+    const {ctl,advance}=await setup(t,{send:async()=>{sends++;return 'receipt'},follow:async()=>scenario!=='manual'});
+    const state={...blocked,turnNumber:3};
+    ctl.tick({id,state,action:'arm',count:4});
+    await until(()=>sends===1);await wait(5);
+    if(scenario==='cancel')ctl.tick({id,state,action:'cancel'});
+    advance(10_000);
+    const later={...state,turnId:other,turnNumber:scenario==='skipped'?5:4};
+    ctl.tick({id,state:later});await wait(10);
+    assert.equal(ctl.tick({id,state:later}).enabled,false);assert.equal(sends,1);
+  }
+});
+
 test('a changed session while claiming blocks dispatch',async t=>{
   const {tick,sent}=await setup(t,{inspect:async()=>({...available,unchanged:()=>false})});
   tick('arm');await until(()=>tick().phase==='cancelled');assert.deepEqual(sent,[]);

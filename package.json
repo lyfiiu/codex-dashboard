@@ -1,13 +1,13 @@
 {
   "name": "codex-dashboard",
-  "version": "3.4.0",
+  "version": "3.5.0",
   "private": true,
   "description": "Local usage panels for the Codex Windows desktop composer",
   "license": "MIT",
   "engines": { "node": ">=22.15" },
   "scripts": {
     "test": "node --test codex/tests/*.test.mjs",
-    "test:ui": "node tools/native-ui.cjs && node tools/ui.cjs"
+    "test:ui": "node tools/desktop-ui.cjs && node tools/desktop-host.cjs && node tools/native-ui.cjs && node tools/ui.cjs"
   },
   "devDependencies": { "playwright-core": "1.66.1" }
 }

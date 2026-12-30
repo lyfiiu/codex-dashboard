@@ -1,5 +1,5 @@
-// One explicit opt-in applies to one turn of one local ChatGPT thread.
-// The renderer never supplies a command, prompt, reset time, or success flag.
+// Each approved chain is scoped to one local thread. One confirmed 5h
+// interruption can consume at most one continuation from the chosen budget.
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -13,6 +13,9 @@ const quotaError = value => ['usage_limit_exceeded','usageLimitExceeded'].includ
 const windowMs = 300 * 60_000;
 const eligible = s => s?.provider === 'openai' && validId(s.turnId) && !s.reading &&
   (s.running === true || (s.running === false && quotaError(s.errorCode)));
+export const validCount=n=>Number.isInteger(n)&&n>=1&&n<=10;
+const idle=s=>!!s && !s.reading && s.running===false && !s.errorCode && s.provider==='openai' &&
+  validId(s.turnId) && s.finishedTurn===s.turnId;
 const usablePercent = n => Number.isFinite(n) && n >= 0 && n <= 100;
 
 // Read-only, short-lived stdio server. No thread/resume or turn/start here.
@@ -134,10 +137,26 @@ export function resumeText(value='继续'){
 export function enqueue(cli,id,text,run=withServer){
   if(!validId(id)||!resumeText(text))throw Error('无效的续跑任务');
   return run(cli,async call=>{
-    const result=await call('thread/queue/add',{threadId:id,clientUserMessageId:randomUUID(),
+    const clientId=randomUUID();
+    const result=await call('thread/queue/add',{threadId:id,clientUserMessageId:clientId,
       input:[{type:'text',text,text_elements:[]}]});
-    if(!result?.queuedSubmission)throw Error('未确认投递');
+    const receipt=result?.queuedSubmission;
+    if(!receipt?.id || receipt.clientUserMessageId && receipt.clientUserMessageId!==clientId)
+      throw Error('未确认投递');
+    return clientId;
   });
+}
+
+// Only follow the turn created from our own submission, never a manually
+// entered message, even if both contain the same text.
+export async function linkedTurn(call,id,previous,current,clientId){
+  if(!clientId || !validId(previous) || !validId(current))return false;
+  const result=await call('thread/turns/list',{threadId:id,sortDirection:'desc',limit:2,itemsView:'summary',deferImages:true});
+  const [top,parent]=result.data||[];
+  if(!top || top.id===previous)return null;
+  if(top.id!==current||parent?.id!==previous)return false;
+  const input=top.items?.find(item=>item.type==='userMessage');
+  return input?input.clientId===clientId:null;
 }
 
 export function createResume({
@@ -145,12 +164,13 @@ export function createResume({
   directory=join(process.env.LOCALAPPDATA||homedir(),'Programs','CodexAntigrative','resume-claims'),
   inspect=(id,turnId)=>inspectThread(cli,home,id,turnId),
   send=(id,text)=>enqueue(cli,id,text),
+  follow=(...args)=>withServer(cli,call=>linkedTurn(call,...args)),
   backgroundReader=id=>new Reader(id,home)
 }={}){
   let active, last, disposed=false;
   const done=(task,phase,message)=>{
     if(active!==task)return;
-    last={id:task.id,turnId:task.turnId,phase,message};active=undefined;
+    last={id:task.id,turnId:task.turnId,phase,message,sent:task.sent,count:task.count};active=undefined;
   };
   const update=(task,phase,message,delay=0)=>{
     task.phase=phase;task.message=message;task.next=now()+delay;
@@ -163,14 +183,34 @@ export function createResume({
       state=task.reader.state;
     }
     if(task!==active || state.reading)return;
-    if(state.turnId!==task.turnId || state.provider!=='openai')return cancel(task,'原轮次已变化，已取消续跑');
-    if(state.running===true)return update(task,'armed','仅本轮 5h 额度耗尽后续跑一次',3500);
+    if(state.provider!=='openai'||!validId(state.turnId))return cancel(task,'无法核对原会话，已关闭续跑');
+    if(task.awaitNext||task.receipt){
+      if(state.turnId===task.turnId){
+        if(task.awaitNext)return update(task,'next','已预约下一轮任务',1500);
+        return update(task,'submitted','已提交，等待客户端开始续跑',2500);
+      }
+      if(task.turnNumber!=null&&state.turnNumber!==task.turnNumber+1)
+        return cancel(task,'已开始其他轮次，已关闭续跑');
+      if(task.receipt){
+        const nextId=state.turnId;
+        const matched=await follow(task.id,task.turnId,nextId,task.receipt);
+        if(active!==task)return;
+        if(state.turnId!==nextId)return cancel(task,'已开始其他轮次，已关闭续跑');
+        if(matched==null&&now()<task.linkUntil)return update(task,'submitted','核对续跑消息',2500);
+        if(!matched)return cancel(task,'新一轮与续跑消息不匹配，已停止');
+      }
+      task.turnId=state.turnId;task.turnNumber=state.turnNumber;
+      task.awaitNext=false;task.receipt=null;task.resetAt=null;
+    }
+    if(state.turnId!==task.turnId)return cancel(task,'原轮次已变化，已取消续跑');
+    if(state.running===true)return update(task,'armed','本轮因 5h 额度耗尽中断时自动继续',2500);
     if(!eligible(state))return cancel(task,'本轮未因额度中断，已关闭续跑');
     const snapshot=state.limits?.find(w=>w.minutes===300);
     if(!task.resetAt && snapshot?.used===100 && state.limitAt>=state.started &&
        (!state.errorAt || snapshot.end>=state.errorAt) &&
        snapshot.end>state.limitAt && snapshot.end-state.limitAt<=windowMs+60_000)
       task.resetAt=snapshot.end;
+    if(task.resetAt&&task.resetAt<=task.lastReset)return cancel(task,'本次重置已经续跑，已停止');
     if(task.resetAt>now())return update(task,'waiting','等待 5h 重置，届时核对实际额度',Math.min(20_000,task.resetAt-now()));
     update(task,'checking','正在核对官方额度与原轮次');
     const result=await inspect(task.id,task.turnId);
@@ -184,6 +224,7 @@ export function createResume({
       task.resetAt=result.resetAt;
     if(!task.resetAt)return update(task,'waiting','等待官方确认 5h 额度耗尽',60_000);
     if(task.resetAt>now())return update(task,'waiting','等待 5h 额度重置',Math.min(20_000,task.resetAt-now()));
+    if(task.resetAt<=task.lastReset)return cancel(task,'本次重置已经续跑，已停止');
     const freshWindow=result.resetAt>now() || (result.used===0 && result.resetAt===null);
     if(!result.available || !freshWindow)
       return update(task,'waiting','尚未确认额度恢复，稍后再查',60_000);
@@ -193,18 +234,29 @@ export function createResume({
     task.committed=true;
     update(task,'sending','正在提交原会话队列');
     try{
-      await send(task.id,task.text);
-      done(task,'queued','已向原会话排队一次，等待客户端接收');
+      const receipt=await send(task.id,task.text);
+      if(active!==task)return;
+      task.sent++;
+      if(task.sent>=task.count)return done(task,'queued','已提交 '+task.sent+' 次续跑，达到上限');
+      if(!receipt||typeof receipt!=='string')return done(task,'queued','已提交，未取得消息标识，后续预约已停止');
+      task.lastReset=task.resetAt;task.resetAt=null;task.committed=false;
+      task.receipt=receipt;task.linkUntil=now()+120_000;
+      update(task,'submitted','已提交，等待客户端开始续跑',1000);
     }catch{done(task,'unknown','投递结果未确认，请检查原会话。不会重发')}
   }
-  function tick({id,state,action,text}={}){
-    const eligibleNow=!!cli && !disposed && validId(id) && eligible(state);
+  function tick({id,state,action,text,count=1}={}){
+    const eligibleNow=!!cli && !disposed && validId(id) && (eligible(state)||idle(state));
     if(active?.id===id && active && !active.committed){
       if(action==='cancel')cancel(active,'已关闭续跑');
-      else if(state && !state.reading && state.turnId!==active.turnId)cancel(active,'已开始新一轮，已关闭续跑');
+      else if(state && !state.reading && state.turnId!==active.turnId){
+        if(!active.receipt&&!active.awaitNext)cancel(active,'已开始新一轮，已关闭续跑');
+        else active.next=0;
+      }
     }
-    if(!active && eligibleNow && action==='arm' && resumeText(text)){
-      active={id,text:resumeText(text),turnId:state.turnId,phase:'armed',message:'仅本轮开启',next:0,resetAt:null};
+    const blocked=last?.id===id&&last?.turnId===state?.turnId&&['queued','handled','unknown'].includes(last?.phase);
+    if(!active && eligibleNow && !blocked && action==='arm' && validCount(count) && resumeText(text)){
+      active={id,text:resumeText(text),turnId:state.turnId,turnNumber:state.turnNumber,count,sent:0,
+        awaitNext:idle(state),phase:'armed',message:'已开启',next:0,resetAt:null,lastReset:0};
       last=undefined;
     }
     if(active && !active.pending && now()>=active.next){
@@ -215,14 +267,15 @@ export function createResume({
       }).finally(()=>{task.pending=false});
     }
     if(active && active.id===id){
-      const {phase,message,resetAt}=active;
-      return {enabled:true,phase,message,resetAt,draftChars:active.text==='继续'?0:Array.from(active.text).length,canArm:false};
+      const {phase,message,resetAt,count,sent}=active;
+      return {enabled:true,phase,message,resetAt,count,sent,remaining:count-sent,
+        draftChars:active.text==='继续'?0:Array.from(active.text).length,canArm:false};
     }
     const recent=last && last.id===id && last.turnId===state?.turnId?last:null;
-    const blocked=recent && ['queued','handled','unknown'].includes(recent.phase);
-    const hint=active?'已有其他会话开启续跑':eligibleNow?'':'本轮未运行';
+    const hint=active?'另一个会话已预约续跑':eligibleNow?'':state?.reading?'正在加载任务':
+      state?.provider!=='openai'?'仅支持本机 OpenAI 任务':'等待本机会话的首轮记录';
     return {enabled:false,phase:recent?.phase||'off',message:recent?.message||hint,
-      resetAt:null,canArm:eligibleNow&&!active&&!blocked};
+      nextTurn:idle(state),resetAt:null,canArm:eligibleNow&&!active&&!blocked};
   }
   return {tick,dispose(){disposed=true;active=undefined}};
 }

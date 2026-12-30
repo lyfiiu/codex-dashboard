@@ -8,13 +8,6 @@ if($LASTEXITCODE -ne 0){throw 'Requires Node 22.15+'}
 $package=Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1
 if(!$package){throw 'Requires Microsoft Store OpenAI.Codex'}
 $cli=Join-Path $package.InstallLocation 'app\resources\codex.exe'
-$desktop=Join-Path $env:ProgramFiles 'dotnet\shared\Microsoft.WindowsDesktop.App'
-if(!(Get-ChildItem -Path "$desktop\8.*" -Directory -ErrorAction SilentlyContinue)){throw 'Requires .NET Desktop Runtime 8 x64'}
-if(!(Test-Path -LiteralPath "$PSScriptRoot\bin\CodexDashboard.exe")){
-    & dotnet publish "$root\native\CodexDashboard.csproj" -c Release -o "$PSScriptRoot\bin"
-    if($LASTEXITCODE){throw 'Build failed. Use the compiled Windows package or install .NET SDK 8.'}
-    Copy-Item -LiteralPath "$HOME\.nuget\packages\microsoft.web.webview2\1.0.4402.50\LICENSE.txt" -Destination "$PSScriptRoot\bin\WebView2-LICENSE.txt"
-}
 $ps="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 $start=Join-Path $dest 'codex\Start.ps1'
 if(Test-Path -LiteralPath $start){
@@ -23,18 +16,24 @@ if(Test-Path -LiteralPath $start){
 }
 [void](New-Item -ItemType Directory -Force -Path $dest)
 if((Get-Item -LiteralPath $dest).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected junction'}
-foreach($part in @('codex','.agents','README.md','LICENSE')){
+foreach($part in @('.agents','README.md','LICENSE')){
     $source=Join-Path $root $part
     if($source -ne (Join-Path $dest $part)){Copy-Item -LiteralPath $source -Destination $dest -Recurse -Force}
 }
-# Retire the two legacy desktop adapter files on upgrade.
-foreach($filename in 'main.mjs','desktop.mjs'){
-    $legacy=Join-Path $dest ('codex\'+$filename)
-    if(Test-Path -LiteralPath $legacy){
-        $body=Get-Content -LiteralPath $legacy -Raw -Encoding UTF8
-        if($body.Contains('window.__codexAntigrativePulse') -or $body.Contains('This adapter talks only to the local OpenAI desktop renderer')){
-            Remove-Item -LiteralPath $legacy
-        }
+$folder=Join-Path $dest 'codex'
+[void](New-Item -ItemType Directory -Path $folder -Force)
+if((Get-Item -LiteralPath $folder).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected plugin junction'}
+if($PSScriptRoot -ne $folder){
+    Get-ChildItem -LiteralPath $PSScriptRoot -Force | Where-Object {$_.Name -ne 'bin'} | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $folder -Recurse -Force
+    }
+}
+# Only retire the known files from the previous Windows overlay.
+$bin=Join-Path $folder 'bin'
+if((Test-Path -LiteralPath $bin) -and !((Get-Item -LiteralPath $bin).Attributes -band [IO.FileAttributes]::ReparsePoint)){
+    foreach($name in 'CodexDashboard.exe','WebView2-LICENSE.txt','Microsoft.Web.WebView2.Core.xml','Microsoft.Web.WebView2.WinForms.xml','Microsoft.Web.WebView2.Wpf.xml'){
+        $file=Join-Path $bin $name
+        if(Test-Path -LiteralPath $file -PathType Leaf){Remove-Item -LiteralPath $file}
     }
 }
 $oldEncoding=[Console]::OutputEncoding
@@ -49,16 +48,19 @@ try{
 if(!$installed -or !(Test-Path -LiteralPath "$installed\bridge.mjs")){throw 'Plugin entry not found'}
 Set-Content -LiteralPath "$dest\location.txt" -Value $installed -Encoding UTF8
 $shell=New-Object -ComObject WScript.Shell
-$old=Join-Path ([Environment]::GetFolderPath('Desktop')) 'Codex Dashboard.lnk'
+$old=Join-Path ([Environment]::GetFolderPath('Startup')) 'Codex Dashboard.lnk'
 if((Test-Path -LiteralPath $old) -and $shell.CreateShortcut($old).Arguments.Contains($start)){Remove-Item -LiteralPath $old}
-$linkPath=Join-Path ([Environment]::GetFolderPath('Startup')) 'Codex Dashboard.lnk'
+$linkPath=Join-Path ([Environment]::GetFolderPath('Desktop')) 'Codex Dashboard.lnk'
+if((Test-Path -LiteralPath $linkPath) -and !$shell.CreateShortcut($linkPath).Arguments.Contains($start)){throw 'Desktop shortcut already belongs to another app'}
 $link=$shell.CreateShortcut($linkPath)
 $link.TargetPath=$ps
 $link.WorkingDirectory=$dest
 $link.Arguments='-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "'+$start+'"'
-$link.Description='Codex Dashboard - load installed plugin with the Windows desktop client'
+$link.Description='Codex Dashboard - start ChatGPT / Codex with in-page usage panels'
+$icon=Join-Path $package.InstallLocation 'app\ChatGPT.exe'
+if(!(Test-Path -LiteralPath $icon)){$icon=Join-Path $package.InstallLocation 'app\Codex.exe'}
+$link.IconLocation=$icon+',0'
 $link.Save()
 Write-Host "Installed: $installed"
-if(!$NoStart){& $ps -NoProfile -ExecutionPolicy Bypass -File $start
-    if($LASTEXITCODE){throw 'Could not start Codex Dashboard'}
-}
+Write-Host "Desktop shortcut: $linkPath"
+if(!$NoStart){Write-Host 'Exit ChatGPT / Codex from the tray, then use the Codex Dashboard desktop shortcut.'}

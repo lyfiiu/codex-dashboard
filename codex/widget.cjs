@@ -5,7 +5,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
   window[key]?.dispose();
   const host=document.createElement('div');
   host.id='codex-antigrative-dashboard';
-  if(dock)host.setAttribute('data-native','');
+  if(dock&&!dock.desktop)host.setAttribute('data-native','');
   host.style.cssText='position:fixed;inset:0;z-index:995;pointer-events:none';
   document.body.append(host);
   const root=host.attachShadow({mode:'open'}), theme=createTheme();
@@ -16,7 +16,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
   strip.setAttribute('role','toolbar');strip.setAttribute('aria-label','Codex 用量');
   strip.hidden=true;
   const entries=new Map();
-  let displayTurn;
+  let displayTurn,attempts=1;
   let anchor,id=null,data=null,selected=null,pin=false,queued=null,clock,watch,hover,leave,frame;
   const open=()=>entries.get(selected);
   function dismiss(){
@@ -37,11 +37,13 @@ module.exports=function installDashboard(createTheme,createViews,css){
     clearTimeout(leave);clearTimeout(hover);
     if(!pin)leave=setTimeout(dismiss,240);
   }
-  function send(what){
+  function send(what,count){
+    if(what==='count'){attempts=count;return}
     if(!data?.s||!id||queued)return;
     pin=true;
     open().rev=null;
     queued={what,id,turnId:data.s.turnId,model:data.s.model,provider:data.s.provider,effort:data.s.effort};
+    if(what==='arm')queued.count=attempts;
     if(dock){dock.send(queued);queued=null}
   }
   function paint(){
@@ -58,7 +60,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
       const expanded=view.body.querySelector('details')?.open;
       const focused=view.body.contains(root.activeElement);
       const summaryFocus=focused&&root.activeElement.matches('summary');
-      view.body.replaceChildren();render(selected,view.body,data,send);view.rev=rev;
+      view.body.replaceChildren();render(selected,view.body,{...data,attempts},send);view.rev=rev;
       const details=view.body.querySelector('details');
       if(details&&expanded)details.open=true;
       if(focused)view.body.querySelector(summaryFocus?'summary':'button')?.focus({preventScroll:true});
@@ -128,7 +130,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
   function scan(){
     anchor=detect();
     if((anchor?.current??null)!==id){
-      id=anchor?.current??null;data=null;queued=null;strip.hidden=true;dismiss();
+      id=anchor?.current??null;attempts=1;data=null;queued=null;strip.hidden=true;dismiss();
       strip.scrollLeft=0;
       for(const view of entries.values())view.rev=null;
     }
@@ -250,7 +252,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
       clearTimeout(watch);clearInterval(clock);dismiss();cancelAnimationFrame(frame);observer.disconnect();
       window.removeEventListener('resize',schedule);
       document.removeEventListener('keydown',escape,true);document.removeEventListener('pointerdown',outside,true);
-      controller.dispose();host.remove();delete window[key];
+      dock?.dispose?.();controller.dispose();host.remove();delete window[key];
     }
   };
   window[key]=api;

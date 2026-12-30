@@ -29,6 +29,19 @@ export function parsePath(path){
   return {family:local?'thread':'chatgpt',ref,host:hosts[0]||null};
 }
 
+// Prefer the page's own route. When Electron keeps it in memory, reconcile
+// the composer binding with the host in the desktop navigation record.
+export function composerRoute(view,observed){
+  if(!view)return observed;
+  const direct=parsePath(view.path);
+  if(direct.ref)return direct;
+  if(!view.ref||observed?.family==='dot'||observed?.ref===view.ref)return observed;
+  const bound=parsePath('/local/'+view.ref);
+  if(!bound.ref)return {family:'ambiguous'};
+  if(observed?.ref && !client.test(observed.ref) && !client.test(view.ref))return {family:'ambiguous'};
+  return observed?.ref?observed:bound;
+}
+
 export function parseNavigation(line){
   if(line.length>3000||!line.includes('ownerRoutePath='))return;
   const match=entry.exec(line);

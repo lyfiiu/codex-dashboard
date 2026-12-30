@@ -110,6 +110,13 @@ button:disabled{cursor:default;opacity:.6}
 .action{display:block;background:var(--ink);color:var(--surf);width:100%;border-radius:9px;font-size:12.5px;
   line-height:20px;padding:7px 10px;font-weight:550;margin-top:12px}
 .action:hover{opacity:.86}
+.attempts,.stepper{display:flex;align-items:center}
+.attempts{font-size:12.5px;justify-content:space-between;margin:2px 0 7px}
+.stepper{background:var(--hover);border-radius:9px;padding:2px}
+.stepper output{min-width:48px;text-align:center;font-weight:550;font-variant-numeric:tabular-nums}
+.stepper button{height:24px;width:26px;font-size:16px;line-height:1;border-radius:7px}
+.stepper button:not(:disabled):hover{background:var(--rail)}
+.stepper button:disabled{opacity:.32}
 .toggle{display:flex;justify-content:space-between;align-items:center;width:100%;gap:8px;font-size:12.5px}
 .switch{height:19px;width:32px;border-radius:10px;background:var(--hint);padding:3px;flex:none}
 .switch:after{content:"";display:block;width:13px;height:13px;border-radius:50%;background:white;box-shadow:0 1px 2px #0002}

@@ -8,8 +8,9 @@ import {Activation,diskState,readQuota} from './activation.mjs';
 import {Reader} from './session.mjs';
 import {buildHTML} from './native-view.mjs';
 import {identify,remoteSnapshot} from './surface.mjs';
-import {DesktopRoutes} from './routes.mjs';
+import {DesktopRoutes,composerRoute} from './routes.mjs';
 
+const desktop=process.argv[5]==='--desktop';
 const post=value=>process.stdout.write(JSON.stringify(value)+'\n');
 const cli=process.argv[2],dir=join(process.env.LOCALAPPDATA,'CodexDashboard');
 const history=new History(),find=identify(),resume=createResume({cli});
@@ -18,6 +19,7 @@ let account,refreshing,refreshAt=0,view,busy=false,queued,closed=false,lastStatu
 let revision=0,again=false,generation=0,route=null,waiting=false,routeFirst=false;
 let titleCheck;
 const routes=new DesktopRoutes(process.argv[3],process.argv[4]);
+const routeFor=(surface=view,r=routes.poll())=>desktop?composerRoute(surface,r):r;
 const sameRoute=(a,b)=>a?.ref===b?.ref&&a?.host===b?.host&&a?.family===b?.family&&a?.window===b?.window;
 function navigation(next){
   const changed=!sameRoute(next,route);
@@ -29,7 +31,7 @@ function navigation(next){
     if(changed){
       // The picker still belongs to the previous page until the host
       // completes its next UI read. Avoid leaking that model into this ID.
-      if(routeFirst)view={title:view.title,visible:null};
+      if(routeFirst)view={title:view.title,ref:view.ref,path:view.path,visible:null};
       post({switching:true,revision});
     }
     void tick();
@@ -54,7 +56,7 @@ async function refresh(){
   return refreshing;
 }
 const activation=new Activation(store,refresh);
-const actions=new Actions(cli,resume,undefined,undefined,{store,activation});
+const actions=new Actions(cli,resume,undefined,undefined,{store,activation,refresh:()=>void tick()});
 let autoRunning=false;
 function saveStatus(obj){
   const value=JSON.stringify(obj);
@@ -100,20 +102,20 @@ async function tick(){
   }catch{saveStatus({version:3,kind:'unavailable'})}
   finally{busy=false;if(again&&!closed){again=false;setImmediate(tick)}}
 }
-post({html:buildHTML()});
+if(!desktop)post({html:buildHTML()});
 const input=createInterface({input:process.stdin});
 const loop=setInterval(tick,1250);
-routes.start(navigation);
+routes.start(r=>navigation(routeFor(view,r)));
 input.on('line',line=>{
   if(line.length>12000)return;
   try{
     const m=JSON.parse(line);
-    if(m.wake){refreshAt=0;routes.discoverAt=0;navigation(routes.poll());void tick();return}
+    if(m.wake){refreshAt=0;routes.discoverAt=0;navigation(routeFor());void tick();return}
     if(m.missing||m.surface){
       const next=m.revision??revision+1;
       if(next!==revision)queued=null;
       const before=route,previous=view;
-      const current=routes.poll();
+      const current=routeFor(m.surface||null);
       const changedTitle=previous&&previous.title!==m.surface?.title;
       // Do not bind the old thread's data or actions to a newly painted title
       // while waiting for the desktop's corresponding navigation event.
@@ -124,7 +126,7 @@ input.on('line',line=>{
         const token=generation;
         titleCheck=setTimeout(()=>{
           if(closed||!waiting||!view||generation!==token)return;
-          const latest=routes.poll();
+          const latest=routeFor();
           if(!sameRoute(latest,route))return navigation(latest);
           if(!find.conflicts(view,latest)){waiting=false;generation++;void tick()}
         },320);
@@ -138,7 +140,7 @@ input.on('line',line=>{
       revision=next;view=m.surface||null;void tick();
     }
     if(m.ask&&view&&!waiting&&(m.revision==null||revision===m.revision)){
-      const current=routes.poll();
+      const current=routeFor();
       if(!sameRoute(current,route))navigation(current);
       else {queued={...m.ask,composer:m.composer};void tick()}
     }

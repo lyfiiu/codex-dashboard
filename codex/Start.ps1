@@ -1,19 +1,86 @@
 ﻿param([switch]$Stop)
 $ErrorActionPreference='Stop'
-$exe=Join-Path $PSScriptRoot 'bin\CodexDashboard.exe'
-if($Stop){
-    if(Test-Path -LiteralPath $exe){
-        Start-Process -FilePath $exe -ArgumentList '--stop' -Wait -WindowStyle Hidden
-        for($i=0;$i -lt 25;$i++){
-            if(!(Get-Process CodexDashboard -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe})){exit 0}
-            Start-Sleep -Milliseconds 200
-        }
-        throw 'Codex Dashboard did not stop.'
-    }
-    exit 0
+$base=Split-Path $PSScriptRoot
+$entry=Join-Path $PSScriptRoot 'main.mjs'
+$state=Join-Path $base 'runtime.json'
+function Show-DashboardNotice([string]$message){
+    Add-Type -AssemblyName System.Windows.Forms
+    [void][System.Windows.Forms.MessageBox]::Show($message,'Codex Dashboard')
 }
-$location=Join-Path (Split-Path $PSScriptRoot) 'location.txt'
-$plugin=(Get-Content -LiteralPath $location -Encoding UTF8 -Raw).Trim()
-$node=(Get-Command node.exe -CommandType Application|Select-Object -First 1).Source
-if(!(Test-Path -LiteralPath (Join-Path $plugin 'bridge.mjs'))){exit 0}
-Start-Process -FilePath $exe -ArgumentList ('"'+$node+'" "'+$plugin+'"') -WindowStyle Hidden
+function Get-CodexListener {
+    $desktop=Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe' OR Name='Codex.exe'" |
+        Where-Object { $_.ExecutablePath -in $paths -and $_.CommandLine -notmatch '--type=' }
+    foreach($item in $desktop){
+        if($item.CommandLine -notmatch '--remote-debugging-port=(\d+)'){continue}
+        $port=[int]$Matches[1]
+        if(!$port){continue}
+        $listen=Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
+        if(@($listen).Count -eq 1 -and $listen.OwningProcess -eq $item.ProcessId -and $listen.LocalAddress -eq '127.0.0.1'){
+            return [pscustomobject]@{Port=$port;ProcessId=$item.ProcessId;Started=([DateTimeOffset]$item.CreationDate).ToUnixTimeMilliseconds()}
+        }
+    }
+}
+try {
+    $node=(Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+    $package=Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1
+    if(!$package){throw 'OpenAI.Codex Microsoft Store package not found.'}
+    $app=Join-Path $package.InstallLocation 'app'
+    $paths=@("$app\ChatGPT.exe","$app\Codex.exe")
+    $cli=Join-Path $app 'resources\codex.exe'
+    if(!(Test-Path -LiteralPath $cli)){$cli=(Get-Command codex.exe -CommandType Application | Select-Object -First 1).Source}
+    $gate=New-Object Threading.Mutex($false,'Local\CodexDashboardDesktopStart')
+    try{$acquired=$gate.WaitOne(0)}catch [Threading.AbandonedMutexException]{$acquired=$true}
+    if(!$acquired){if($Stop){throw 'Dashboard launch in progress'};exit 0}
+    $prior=$null
+    if(Test-Path -LiteralPath $state){
+        $saved=Get-Content -Raw -LiteralPath $state|ConvertFrom-Json
+        $prior=Get-CimInstance Win32_Process -Filter ("ProcessId="+[int]$saved.pid) |
+          Where-Object { $_.ExecutablePath -eq $node -and $_.CommandLine.Contains($entry) }
+    }
+    $target=Get-CodexListener
+    if($Stop){
+        if($prior){Stop-Process -Id $prior.ProcessId -Force}
+        if($prior -and $target -and $target.Port -eq $saved.port){& $node $entry $target.Port --remove $target.ProcessId $target.Started 2>$null}
+        if(Test-Path -LiteralPath $state){Remove-Item -LiteralPath $state}
+        exit 0
+    }
+    if($prior -and $target -and $target.Port -eq $saved.port -and $target.ProcessId -eq $saved.owner){exit 0}
+    if(!$target){
+        $open=Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe' OR Name='Codex.exe'" |
+            Where-Object { $_.ExecutablePath -in $paths -and $_.CommandLine -notmatch '--type=' }
+        if($open){
+            Show-DashboardNotice '请先从托盘完全退出 ChatGPT / Codex，再双击 Codex Dashboard。不会强制关闭你的会话。'
+            exit 2
+        }
+        $tcp=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+        $tcp.Start();$port=$tcp.LocalEndpoint.Port;$tcp.Stop()
+        # Use packaged activation so MSIX identity and Store updates are preserved.
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class DashboardActivation {
+    [ComImport,Guid("2e941141-7f97-4756-ba1d-9decde894a3d"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface Manager {
+        [PreserveSig] int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string app,
+        [MarshalAs(UnmanagedType.LPWStr)] string args,uint flags,out uint pid);
+    }
+    public static void Launch(string id,string args){
+        var type=Type.GetTypeFromCLSID(new Guid("45ba127d-10a8-46ea-8ab7-56ea9078943c"));
+        uint pid;
+        Marshal.ThrowExceptionForHR(((Manager)Activator.CreateInstance(type)).ActivateApplication(id,args,0,out pid));
+    }
+}
+'@
+        [DashboardActivation]::Launch(($package.PackageFamilyName+'!App'),"--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port")
+        for($i=0;$i -lt 24 -and !$target;$i++){
+            Start-Sleep -Milliseconds 800
+            $target=Get-CodexListener
+        }
+        if(!$target -or $target.Port -ne $port){throw '未发现受支持的本机 Codex 调试端口，请完全退出后再试。'}
+    }
+    $argsList='"'+$entry+'" '+$target.Port+' "'+$cli+'" '+$target.ProcessId+' '+$target.Started
+    $worker=Start-Process -FilePath $node -WorkingDirectory $base -ArgumentList $argsList -WindowStyle Hidden -PassThru
+    @{pid=$worker.Id;port=$target.Port;owner=$target.ProcessId}|ConvertTo-Json|Set-Content -LiteralPath $state -Encoding ASCII
+    if($worker.WaitForExit(1300)){throw 'Dashboard 启动失败，请确认 Node.js 版本不低于 22.15。'}
+}catch{if($Stop){throw};Show-DashboardNotice $_.Exception.Message;exit 1}
+finally{if($acquired){$gate.ReleaseMutex()};if($gate){$gate.Dispose()}}

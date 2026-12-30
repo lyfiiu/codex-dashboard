@@ -390,14 +390,36 @@ module.exports=function makeDashboardViews(doc){
         if(activation?.enabled&&activation.model)row(p,'采样模型',activation.model);
         if(activation?.enabled&&activation.end)row(p,'下次激活',stamp(activation.end));
         if(activation?.message)note(p,activation.message);
-        if(remote)return;
-        section(p,'本轮任务续跑');
+        if(remote){section(p,'任务续跑');note(p,'请在本机 Codex 会话中预约');return}
+        const armed=!!resume?.enabled;
+        section(p,'任务续跑',armed?'剩余 '+(resume.remaining??1)+' / '+(resume.count??1)+' 次':resume?.nextTurn?'下一轮任务':'当前任务');
+        const picker=make(p,'div','attempts');
+        make(picker,'span','','最多续跑');
+        const group=make(picker,'div','stepper');
+        const minus=make(group,'button','','−');
+        const value=make(group,'output');
+        const plus=make(group,'button','','+');
+        minus.setAttribute('aria-label','减少续跑次数');plus.setAttribute('aria-label','增加续跑次数');
+        let attempts=armed?resume.count||1:data.attempts||1;
+        const refresh=()=>{
+          value.textContent=attempts+' 次';
+          minus.disabled=armed||attempts<=1;plus.disabled=armed||attempts>=10;
+        };
+        for(const [el,delta] of [[minus,-1],[plus,1]]){
+          el.type='button';
+          el.onclick=e=>{
+            if(!e.isTrusted||el.disabled)return;
+            attempts=Math.max(1,Math.min(10,attempts+delta));
+            action('count',attempts);refresh();
+          };
+        }
+        refresh();
         const locked=resume?.draftChars?('已锁定聊天栏内容 · '+count(resume.draftChars)+' 字'):'已锁定「继续」';
-        note(p,resume?.enabled?locked:'先在聊天栏输入续跑内容，留空发送「继续」','resume-hint');
-        const button=make(p,'button','toggle');
+        note(p,resume?.enabled?locked:'聊天栏可预填文字，留空发送「继续」','resume-hint');
+        const button=make(p,'button','toggle resume');
         button.setAttribute('role','switch');button.setAttribute('aria-checked',resume?.enabled?'true':'false');
-        make(button,'span','','本轮耗尽后自动继续一次');make(button,'i','switch');
-        button.disabled=!resume?.enabled&&!resume?.canArm;
+        make(button,'span','','5h 额度恢复后自动继续');make(button,'i','switch');
+        button.disabled=resume?.phase==='sending'||!resume?.enabled&&!resume?.canArm;
         button.onclick=e=>{if(e.isTrusted&&!button.disabled){button.disabled=true;action(resume?.enabled?'cancel':'arm')}};
         if(resume?.message)note(p,resume.message);
       }

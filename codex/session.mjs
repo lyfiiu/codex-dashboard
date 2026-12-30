@@ -41,7 +41,7 @@ export function consume(s, event) {
   if(event.type==='event_msg'){
     if(p.type==='task_started'){
       s.capacity=tokenCount(p.model_context_window)??s.capacity;
-      s.started=time;s.startTotal=s.total?.total??0;s.first=null;s.running=true;
+      s.turnNumber=(s.turnNumber||0)+1;s.started=time;s.startTotal=s.total?.total??0;s.first=null;s.running=true;
       s.turnId=p.turn_id;s.lastTurnRecord=null;s.errorCode=null;s.errorAt=null;s.turn=0;
     }
     if(p.type==='error'||p.error||p.type==='turn_error'){
@@ -53,6 +53,7 @@ export function consume(s, event) {
     }
     if(p.type==='task_complete'||p.type==='turn_aborted'){
       s.running=false;
+      s.finishedTurn=p.turn_id||s.turnId;
       s.ttft=tokenCount(p.time_to_first_token_ms)??s.ttft;
     }
     if(p.type==='item_completed'&&['Reasoning','AgentMessage'].includes(p.item?.type)
