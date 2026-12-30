@@ -226,6 +226,11 @@ module.exports=function installDashboard(createTheme,createViews,css){
   window.addEventListener('resize',schedule);
   const api={
     version:3,dismiss,
+    returnTo(name){
+      if(strip.hidden||!entries.has(name))return;
+      entries.get(name).button.focus({preventScroll:true});
+      choose(name,true);
+    },
     wake(){
       dismiss();strip.removeAttribute('data-layout');
       for(const view of entries.values())view.rev=null;
@@ -240,6 +245,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
     update(target,s,h,report,resume,activation){
       if(scan()!==target)return;
       if(displayTurn!==s?.turnId){displayTurn=s?.turnId;for(const v of entries.values())v.rev=null}
+      if(resume?.enabled&&Number.isInteger(resume.count))attempts=resume.count;
       data=s?{s,h,report,resume,activation}:null;
       if(observed!==anchor?.footer){
         observer.disconnect();observed=anchor?.footer;if(observed)observer.observe(observed);
@@ -256,7 +262,7 @@ module.exports=function installDashboard(createTheme,createViews,css){
     }
   };
   window[key]=api;
-  if(dock)dock.setup(api,strip,root,layout);
+  if(dock)dock.setup(api,strip,root,layout,{make,icon});
   clock=setInterval(()=>{if(selected)paint()},1000);
   return api.poll();
 }

@@ -16,6 +16,11 @@ foreach($name in 'activation.json','status.json','native.json'){
     $file=Join-Path $state $name
     if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}
 }
+if((Test-Path -LiteralPath $state) -and !((Get-Item -LiteralPath $state).Attributes -band [IO.FileAttributes]::ReparsePoint)){
+    Get-ChildItem -LiteralPath $state -File -Filter 'confirmed-v1-*.json' |
+        Where-Object { $_.Name -match '^confirmed-v1-(arm|probe|activate)-[a-f0-9]{64}\.json$' } |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName }
+}
 $cli=Get-Command codex.exe -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1
 if($cli){
     & $cli.Source plugin remove codex-dashboard@codex-dashboard-local

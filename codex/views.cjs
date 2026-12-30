@@ -392,7 +392,7 @@ module.exports=function makeDashboardViews(doc){
         if(activation?.message)note(p,activation.message);
         if(remote){section(p,'任务续跑');note(p,'请在本机 Codex 会话中预约');return}
         const armed=!!resume?.enabled;
-        section(p,'任务续跑',armed?'剩余 '+(resume.remaining??1)+' / '+(resume.count??1)+' 次':resume?.nextTurn?'下一轮任务':'当前任务');
+        section(p,resume?.activeCount>1?'任务续跑 · '+resume.activeCount+' 个会话':'任务续跑',armed?'剩余 '+(resume.remaining??1)+' / '+(resume.count??1)+' 次':resume?.nextTurn?'下一轮任务':'当前任务');
         const picker=make(p,'div','attempts');
         make(picker,'span','','最多续跑');
         const group=make(picker,'div','stepper');
@@ -414,8 +414,7 @@ module.exports=function makeDashboardViews(doc){
           };
         }
         refresh();
-        const locked=resume?.draftChars?('已锁定聊天栏内容 · '+count(resume.draftChars)+' 字'):'已锁定「继续」';
-        note(p,resume?.enabled?locked:'聊天栏可预填文字，留空发送「继续」','resume-hint');
+        note(p,armed?'到时点击原聊天栏发送键，含附件和引用':'发送聊天栏内容，留空用「继续」','resume-hint');
         const button=make(p,'button','toggle resume');
         button.setAttribute('role','switch');button.setAttribute('aria-checked',resume?.enabled?'true':'false');
         make(button,'span','','5h 额度恢复后自动继续');make(button,'i','switch');

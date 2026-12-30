@@ -3,10 +3,7 @@ $ErrorActionPreference='Stop'
 $base=Split-Path $PSScriptRoot
 $entry=Join-Path $PSScriptRoot 'main.mjs'
 $state=Join-Path $base 'runtime.json'
-function Show-DashboardNotice([string]$message){
-    Add-Type -AssemblyName System.Windows.Forms
-    [void][System.Windows.Forms.MessageBox]::Show($message,'Codex Dashboard')
-}
+. (Join-Path $PSScriptRoot 'Notice.ps1')
 function Get-CodexListener {
     $desktop=Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe' OR Name='Codex.exe'" |
         Where-Object { $_.ExecutablePath -in $paths -and $_.CommandLine -notmatch '--type=' }
@@ -21,9 +18,10 @@ function Get-CodexListener {
     }
 }
 try {
-    $node=(Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+    $node=(Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    if(!$node){throw '请先安装 Node.js 22.15 或更高版本，再重新打开快捷方式。'}
     $package=Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1
-    if(!$package){throw 'OpenAI.Codex Microsoft Store package not found.'}
+    if(!$package){throw '未找到桌面客户端。请先通过 Microsoft Store 安装 ChatGPT / Codex。'}
     $app=Join-Path $package.InstallLocation 'app'
     $paths=@("$app\ChatGPT.exe","$app\Codex.exe")
     $cli=Join-Path $app 'resources\codex.exe'
@@ -49,7 +47,10 @@ try {
         $open=Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe' OR Name='Codex.exe'" |
             Where-Object { $_.ExecutablePath -in $paths -and $_.CommandLine -notmatch '--type=' }
         if($open){
-            Show-DashboardNotice '请先从托盘完全退出 ChatGPT / Codex，再双击 Codex Dashboard。不会强制关闭你的会话。'
+            $client=Get-Process -Id $open.ProcessId -ErrorAction SilentlyContinue |
+                Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
+            $handle=if($client){$client.MainWindowHandle}else{[IntPtr]::Zero}
+            Show-DashboardNotice -ParentHandle $handle -Title '请先退出桌面客户端' -Message '从系统托盘完全退出 ChatGPT / Codex，再双击桌面上的「Codex Dashboard」快捷方式。'
             exit 2
         }
         $tcp=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
@@ -76,7 +77,7 @@ public static class DashboardActivation {
             Start-Sleep -Milliseconds 800
             $target=Get-CodexListener
         }
-        if(!$target -or $target.Port -ne $port){throw '未发现受支持的本机 Codex 调试端口，请完全退出后再试。'}
+        if(!$target -or $target.Port -ne $port){throw '未能连接到桌面客户端。请从系统托盘完全退出后重试。'}
     }
     $argsList='"'+$entry+'" '+$target.Port+' "'+$cli+'" '+$target.ProcessId+' '+$target.Started
     $worker=Start-Process -FilePath $node -WorkingDirectory $base -ArgumentList $argsList -WindowStyle Hidden -PassThru

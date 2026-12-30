@@ -3,6 +3,7 @@ import {join} from 'node:path';
 import {writeFileSync,renameSync} from 'node:fs';
 import {History} from './history.mjs';
 import {Actions} from './actions.mjs';
+import {desktopDelivery} from './delivery.mjs';
 import {createResume} from './resume.mjs';
 import {Activation,diskState,readQuota} from './activation.mjs';
 import {Reader} from './session.mjs';
@@ -13,7 +14,8 @@ import {DesktopRoutes,composerRoute} from './routes.mjs';
 const desktop=process.argv[5]==='--desktop';
 const post=value=>process.stdout.write(JSON.stringify(value)+'\n');
 const cli=process.argv[2],dir=join(process.env.LOCALAPPDATA,'CodexDashboard');
-const history=new History(),find=identify(),resume=createResume({cli});
+const delivery=desktopDelivery(post);
+const history=new History(),find=identify(),resume=createResume({cli,prepare:desktop?delivery.prepare:null});
 const store=diskState(dir);
 let account,refreshing,refreshAt=0,view,busy=false,queued,closed=false,lastStatus;
 let revision=0,again=false,generation=0,route=null,waiting=false,routeFirst=false;
@@ -25,6 +27,7 @@ function navigation(next){
   const changed=!sameRoute(next,route);
   route=next;
   if(!changed&&!waiting)return;
+  actions.cancelPrompt();
   routeFirst=changed&&!waiting;
   waiting=false;generation++;queued=null;
   if(view){
@@ -95,8 +98,8 @@ async function tick(){
     const h=s?history.snapshot(target,state):null;
     const alternate=s?.kind==='cloud'&&s.model&&h?.evidence?.model===s.model?
       {model:s.model,provider:'openai',effort:h.evidence.effort}:null;
-    const {report,resume:run,activation:plan}=actions.tick(target,state,s,ask,account,alternate);
-    post({revision:stamp,estimateVisible:!!s&&['cloud','remote'].includes(s.kind),update:[target||null,s||null,h,report,run,plan]});
+    const {report,resume:run,activation:plan,question,handledOrigin}=actions.tick(target,state,s,ask,account,alternate);
+    post({revision:stamp,question,handledOrigin,estimateVisible:!!s&&['cloud','remote'].includes(s.kind),update:[target||null,s||null,h,report,run,plan]});
     saveStatus({version:3,kind:s?.kind||'idle',profile:s?.chat?.code,source:s?.chat?.source,host:s?.chat?.host,work:s?.chat?.work,metrics:!!s,activation:!!activation.task,
       lastMinute:Math.floor(Date.now()/60000)});
   }catch{saveStatus({version:3,kind:'unavailable'})}
@@ -110,10 +113,13 @@ input.on('line',line=>{
   if(line.length>12000)return;
   try{
     const m=JSON.parse(line);
+    if(m.composerResult){delivery.receive(m.composerResult);return}
+    if(m.detached||m.wake){delivery.reset();actions.cancelPrompt();queued=null}
+    if(m.detached)return;
     if(m.wake){refreshAt=0;routes.discoverAt=0;navigation(routeFor());void tick();return}
     if(m.missing||m.surface){
       const next=m.revision??revision+1;
-      if(next!==revision)queued=null;
+      if(next!==revision||m.missing){actions.cancelPrompt();queued=null}
       const before=route,previous=view;
       const current=routeFor(m.surface||null);
       const changedTitle=previous&&previous.title!==m.surface?.title;
@@ -140,11 +146,12 @@ input.on('line',line=>{
       revision=next;view=m.surface||null;void tick();
     }
     if(m.ask&&view&&!waiting&&(m.revision==null||revision===m.revision)){
+      if(m.ask.what==='answer'&&(!desktop||m.revision!==revision))return;
       const current=routeFor();
       if(!sameRoute(current,route))navigation(current);
       else {queued={...m.ask,composer:m.composer};void tick()}
     }
   }catch{}
 });
-input.on('close',()=>{closed=true;clearTimeout(titleCheck);clearInterval(loop);routes.close();find.close();resume.dispose();process.exit(0)});
+input.on('close',()=>{closed=true;clearTimeout(titleCheck);clearInterval(loop);routes.close();find.close();delivery.reset();resume.dispose();process.exit(0)});
 process.stdout.on('error',()=>process.exit(0));

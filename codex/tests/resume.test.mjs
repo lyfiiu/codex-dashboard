@@ -25,7 +25,8 @@ async function setup(t,extra={}){
   let time=now;
   const build=()=>createResume({cli:'test-double-no-cli',directory,now:()=>time,
     inspect:async(...args)=>{read.push(args);return available},
-    send:async thread=>sent.push(thread),...extra});
+    prepare:async plan=>({send:async()=>({receipt:extra.send?await extra.send(plan.id,plan):sent.push(plan.id)})}),
+    ...extra});
   const ctl=build();
   const tick=(action,state=blocked,thread=id)=>ctl.tick({id:thread,state,action});
   const advance=ms=>{time+=ms};
@@ -104,7 +105,8 @@ test('background watch stays bound to original thread; cancellation and new turn
   const backgroundReader=thread=>{assert.equal(thread,id);return {state:blocked,read:async()=>({})}};
   const {tick,advance,sent}=await setup(t,{backgroundReader});
   assert.equal(tick('arm',first).phase,'armed');await wait(1);advance(6000);
-  assert.equal(tick('arm',first,other).enabled,false);
+  assert.equal(tick('arm',first,other).enabled,true);
+  assert.equal(tick('cancel',first,other).enabled,false);
   await until(()=>sent.length===1);assert.deepEqual(sent,[id]);
   for(const action of ['cancel','new','disposed']){
     let finish;
@@ -117,16 +119,14 @@ test('background watch stays bound to original thread; cancellation and new turn
     assert.deepEqual(ctl.sent,[]);
   }
 });
-test('a confirmed composer snapshot dispatches once after recovery even with another chat open',async t=>{
-  const text='继续原任务\n保留当前修改';
+test('a composer command contains the exact original IDs and flags, never the draft',async t=>{
   const sent=[],state={...blocked,limits:[{minutes:300,used:100,end:now+4000}]};
-  const {ctl,advance}=await setup(t,{backgroundReader:()=>({read:async()=>true,state}),send:async(...args)=>sent.push(args)});
-  const armed=ctl.tick({id,state,action:'arm',text});
-  assert.equal(armed.draftChars,Array.from(text).length);
+  const {ctl,advance}=await setup(t,{backgroundReader:()=>({read:async()=>true,state}),send:async(_,plan)=>sent.push(plan)});
+  const armed=ctl.tick({id,state,action:'arm',text:'unsupported',composer:{hasText:true,hasExtras:true}});
   assert.equal(armed.text,undefined);
   await wait(1);assert.equal(sent.length,0);advance(5000);
-  ctl.tick({id:other,text:'new unrelated draft'});await until(()=>sent.length===1);
-  ctl.tick({id,state});assert.deepEqual(sent,[[id,text]]);
+  ctl.tick({id:other,text:'unrelated draft'});await until(()=>sent.length===1);
+  ctl.tick({id,state});assert.deepEqual(sent,[{id,turnId,hasText:true,hasExtras:true}]);
 });
 test('uncertain send and concurrent helpers cannot retry the same failure',async t=>{
   let attempts=0;
@@ -163,14 +163,14 @@ test('idle completed thread can be reserved for just its next task and never sen
   assert.deepEqual(sent,[]);
 });
 
-test('three verified quota interruptions resume one at a time, with one immutable draft and a hard cap',async t=>{
+test('three verified quota interruptions resume one at a time, with fresh composer checks and a hard cap',async t=>{
   const calls=[];
   const {ctl,advance}=await setup(t,{
     inspect:async()=>({...available,resetAt:now+90_000_000}),
-    send:async(thread,text)=>{calls.push({thread,text});return 'message-'+calls.length},
+    send:async(thread,plan)=>{calls.push({thread,required:plan.hasExtras});return 'message-'+calls.length},
     follow:async(thread,previous,current,receipt)=>thread===id&&receipt==='message-'+calls.length
   });
-  const tick=(state,action)=>ctl.tick({id,state,action,text:'快照',count:3});
+  const tick=(state,action)=>ctl.tick({id,state,action,composer:{hasExtras:true},count:3});
   for(let i=0;i<4;i++){
     const end=now+18_000_000*i+1000;
     const state={...blocked,turnId:turnId.slice(0,-1)+i,turnNumber:30+i,started:end-70000,errorAt:end-5000,
@@ -184,7 +184,7 @@ test('three verified quota interruptions resume one at a time, with one immutabl
     if(i<2){assert.equal(result.phase,'submitted');assert.equal(result.remaining,2-i)}
     else assert.equal(result.phase,'queued');
   }
-  assert.deepEqual(calls,Array.from({length:3},()=>({thread:id,text:'快照'})));
+  assert.deepEqual(calls,[true,false,false].map(required=>({thread:id,required})));
 });
 
 test('a manual turn, a skipped turn, or a repeated reset stops an armed chain',async t=>{
@@ -214,4 +214,82 @@ test('app-server can establish the original depleted window before recovery',asy
   assert.equal(tick(null,state).resetAt,now+15_000);
   advance(16_000);tick(null,state);
   await until(()=>sent.length===1);assert.deepEqual(sent,[id]);
+});
+
+test('two hidden conversations recover together with independent messages and budgets',async t=>{
+  const a={...blocked,limits:[{minutes:300,used:100,end:now+5000}]};
+  const b={...a,turnId:other};
+  const states=new Map([[id,a],[other,b]]),delivered=[];
+  const {ctl,advance}=await setup(t,{
+    backgroundReader:thread=>({read:async()=>true,state:states.get(thread)}),
+    send:async(thread,plan)=>{delivered.push([thread,plan.hasExtras]);return 'receipt-'+thread}
+  });
+  assert.equal(ctl.tick({id,state:a,action:'arm',composer:{hasExtras:false},count:1}).activeCount,1);
+  assert.equal(ctl.tick({id:other,state:b,action:'arm',composer:{hasExtras:true},count:3}).activeCount,2);
+  assert.equal(ctl.tick({id,state:a}).remaining,1);
+  assert.equal(ctl.tick({id:other,state:b}).remaining,3);
+  await wait(2);
+  assert.equal(delivered.length,0);
+  advance(5100);ctl.tick();
+  await until(()=>delivered.length===2);
+  assert.deepEqual(delivered.sort(),[[id,false],[other,true]]);
+  const done=ctl.tick({id,state:a});
+  assert.equal(done.enabled,false);assert.equal(done.phase,'queued');assert.equal(done.activeCount,1);
+  const remaining=ctl.tick({id:other,state:b});
+  assert.equal(remaining.enabled,true);assert.equal(remaining.remaining,2);
+  assert.equal(ctl.tick({id:other,state:b,action:'cancel'}).activeCount,0);
+  advance(18_000_000);ctl.tick();await wait(2);
+  assert.equal(delivered.length,2);
+});
+
+test('cancelling and replacing one pending check cannot revive it or cancel a neighbor',async t=>{
+  const checks=[],delivered=[];
+  const {ctl}=await setup(t,{
+    inspect:thread=>new Promise(resolve=>checks.push({thread,resolve})),
+    send:async(thread,plan)=>{delivered.push([thread,plan.hasText]);return thread}
+  });
+  const arm=(thread,hasText)=>ctl.tick({id:thread,state:blocked,action:'arm',composer:{hasText}});
+  arm(id,false);arm(other,false);
+  assert.equal(ctl.tick({id,state:blocked,action:'cancel'}).activeCount,1);
+  assert.equal(arm(id,true).activeCount,2);
+  assert.deepEqual(checks.map(x=>x.thread),[id,other,id]);
+  checks[0].resolve(available);checks[1].resolve(available);
+  await until(()=>delivered.length===1);
+  assert.deepEqual(delivered,[[other,false]]);
+  checks[2].resolve(available);
+  await until(()=>delivered.length===2);
+  assert.deepEqual(delivered,[[other,false],[id,true]]);
+  assert.equal(ctl.tick().activeCount,0);
+});
+
+
+test('the desktop may wait before clicking but never retry a lost click acknowledgement',async t=>{
+  let prepareCalls=0,attempts=0,release=0;
+  const {ctl,advance}=await setup(t,{prepare:async()=>{
+    if(++prepareCalls===1)return {wait:'等待上传'};
+    return {
+      send:async()=>{
+        if(++attempts===1)return {wait:'编辑器刚切换'};
+        throw Error('lost click reply');
+      },
+      release(){release++}
+    };
+  }});
+  const tick=action=>ctl.tick({id,state:blocked,action});
+  tick('arm');await until(()=>tick().message==='等待上传');
+  assert.equal(attempts,0);
+  advance(13_000);tick();await until(()=>tick().message==='编辑器刚切换');
+  advance(13_000);tick();await until(()=>tick().phase==='unknown');
+  advance(3_600_000);
+  assert.equal(tick('arm').enabled,false);assert.equal(release,2);assert.equal(attempts,2);
+});
+
+test('a cancelled task releases its prepared editor without clicking it',async t=>{
+  let ready,released=false,clicks=0;
+  const {ctl}=await setup(t,{prepare:()=>new Promise(resolve=>{ready=resolve})});
+  ctl.tick({id,state:blocked,action:'arm'});
+  await until(()=>!!ready);
+  ctl.tick({id,state:blocked,action:'cancel'});
+  ready({send:()=>{clicks++},release(){released=true}});
+  await until(()=>released);assert.equal(clicks,0);
 });

@@ -3,7 +3,8 @@ import {readFileSync} from 'node:fs';
 const local=createRequire(import.meta.url);
 const css=readFileSync(new URL('./style.css',import.meta.url),'utf8');
 const app=/^app:\/\/-\/index\.html(?:$|[?#])/;
-export const setup='(()=>{if(!document.body)return false;('+local('./desktop-view.cjs').toString()+')();('+
+export const setup='(()=>{if(!document.body)return false;('+local('./desktop-view.cjs').toString()+')('+
+  local('./dialog.cjs').toString()+','+local('./composer.cjs').toString()+');('+
   local('./widget.cjs').toString()+')('+local('./theme.cjs').toString()+','+local('./views.cjs').toString()+','+
   JSON.stringify(css)+');return true})()';
 export const exchange=packet=>'window.codexDock?.exchange('+JSON.stringify(packet??null)+')';
@@ -22,7 +23,7 @@ export async function createView(call){
   const {frameTree:{frame}}=await call('Page.getFrameTree');
   if(!app.test(frame.url))throw Error('Not a desktop page');
   const {executionContextId:contextId}=await call('Page.createIsolatedWorld',{
-    frameId:frame.id,worldName:'Codex Dashboard 3.5'
+    frameId:frame.id,worldName:'Codex Dashboard 3.6'
   });
   if(!Number.isInteger(contextId))throw Error('Missing desktop context');
   return async expression=>{

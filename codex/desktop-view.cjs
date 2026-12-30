@@ -1,6 +1,6 @@
 // Self-contained. Runs in an isolated JavaScript context on the packaged
 // desktop page. It never loads a remote script or handles global keystrokes.
-module.exports=function desktopView(){
+module.exports=function desktopView(createDialog,createComposer){
   const prior=window.__codexAntigrativePulse;
   prior?.dispose();
   // A reconnect can create a fresh isolated context on the same document.
@@ -106,14 +106,7 @@ module.exports=function desktopView(){
     }
     return {left,right,cy,menuTop};
   }
-  function capture(editor){
-    if(!editor.isConnected||!inView(editor))return {ok:false};
-    const text=(editor.tagName==='TEXTAREA'?editor.value:Array.from(editor.childNodes,node=>
-      node.nodeType===3?node.nodeValue:node.localName==='br'?'':(node.innerText||'').replace(/\n$/,'')).join('\n')).replace(/\r\n?/g,'\n');
-    if(text.length>1600)return {ok:false,error:'long'};
-    if(/[\u0000\ufffc]/.test(text))return {ok:false};
-    return {ok:true,text};
-  }
+  const composerUI=createComposer({locate,binding,inView});
   function estimate(){
     // Count rendered message text locally. Only an integer leaves this context.
     let total=0;
@@ -125,6 +118,7 @@ module.exports=function desktopView(){
     }
     return total?Math.ceil(total):null;
   }
+  let dialog;
   let api,layout,root,anchor,signature,frame,queued,revision=0,lastEstimate=0,visible=null,needEstimate=false;
   let mounted=true,dirty=true,layoutKey='',lastScan=0;
   function scan(force=false){
@@ -137,10 +131,12 @@ module.exports=function desktopView(){
     if(signature!==key||found?.editor!==anchor?.editor){
       if(anchor){resize.unobserve(anchor.editor);resize.unobserve(anchor.box)}
       if(found){resize.observe(found.editor);resize.observe(found.box)}
+      dialog?.discard();composerUI.update(null,null);
       revision++;signature=key;queued=null;dock.id=null;visible=null;lastEstimate=0;needEstimate=false;
       api?.update(null,null);
     }
     anchor=found;dock.surface=surface;
+    if(found)composerUI.remember(found);
     const bounds=found?gap(found):null;
     const next=JSON.stringify(bounds);
     if(next!==layoutKey){layoutKey=next;dock.layout=bounds;layout?.()}
@@ -153,9 +149,15 @@ module.exports=function desktopView(){
   const resize=new ResizeObserver(schedule);
   const dock=window.codexDock={
     desktop:true,id:null,layout:null,
-    setup(client,strip,shadow,render){
+    setup(client,strip,shadow,render,ui){
       api=client;root=shadow;layout=render;
       root.host.setAttribute('data-in-page','');
+      dialog=createDialog(root,api,ui,answer=>{
+        scan(true);
+        if(!anchor||!dock.id||answer.id!==dock.id||queued)return false;
+        queued={ask:answer,revision};
+        return true;
+      });
       observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-above-composer-conversation-id','contenteditable','hidden','inert']});
       resize.observe(document.documentElement);
       document.addEventListener('input',schedule,true);
@@ -167,26 +169,38 @@ module.exports=function desktopView(){
     send(ask){
       scan(true);
       if(!anchor||!dock.id||ask.id!==dock.id||queued)return;
-      queued={ask,revision,composer:ask.what==='arm'?capture(anchor.editor):undefined};
+      const composer=ask.what==='arm'?composerUI.presence(anchor):undefined;
+      const request=dialog.prepare(ask);
+      queued={ask:request,revision,composer};
     },
     exchange(packet){
       if(!root?.host.isConnected)return null;
       scan();
-      if(packet?.wake){api.wake();scan(true)}
-      if(packet?.switching){dock.id=null;queued=null;api.update(null,null);scan(true)}
+      if(packet?.wake){dialog.discard();queued=null;api.wake();scan(true)}
+      if(packet?.switching){dialog.discard();composerUI.update(null,null);dock.id=null;queued=null;api.update(null,null);scan(true)}
       if(packet?.update&&packet.revision===revision&&anchor){
         dock.id=packet.update[0];
         needEstimate=packet.estimateVisible;
+        composerUI.update(dock.id,packet.update[1],packet.update[4]);
+        composerUI.remember(anchor);
         api.update(...packet.update);
+        dialog.sync(packet.question,dock.id,packet.update[1],packet.handledOrigin);
       }
       if(needEstimate&&anchor&&performance.now()-lastEstimate>1400){
         visible=estimate();lastEstimate=performance.now();
       }
+      let composerResult;
+      if(packet?.composerCommand){
+        const cmd=packet.composerCommand;
+        let result;
+        try{result=composerUI.command(cmd)}catch{result={}}
+        composerResult={serial:cmd.serial,...result};
+      }
       const message=queued;queued=null;
-      return {revision,surface:dock.surface?{...dock.surface,visible}:null,...message,rendered:api.inspect()};
+      return {revision,composerResult,surface:dock.surface?{...dock.surface,visible}:null,...message,rendered:api.inspect()};
     },
     dispose(){
-      mounted=false;observer.disconnect();resize.disconnect();cancelAnimationFrame(frame);
+      mounted=false;dialog?.discard();composerUI.dispose();observer.disconnect();resize.disconnect();cancelAnimationFrame(frame);
       document.removeEventListener('input',schedule,true);window.removeEventListener('resize',schedule);
       window.removeEventListener('hashchange',schedule);window.removeEventListener('blur',api.dismiss);delete window.codexDock;
     }

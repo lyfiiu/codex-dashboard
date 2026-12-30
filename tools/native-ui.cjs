@@ -79,8 +79,8 @@ try{
  assert.equal(job.what,'arm');assert(!('text' in job));assert(!('composer' in job));
  await refresh();
  await root.locator('.activate').click();assert.equal((await lastAsk()).what,'activate');
- await send({update:[id,local,h,report,{enabled:true,draftChars:12},{enabled:true,model:'test',message:'已预约'}]});
- assert.match(await root.locator('.resume-hint').innerText(),/12 字/);await root.locator('.activate').click();assert.equal((await lastAsk()).what,'deactivate');
+ await send({update:[id,local,h,report,{enabled:true},{enabled:true,model:'test',message:'已预约'}]});
+ assert.match(await root.locator('.resume-hint').innerText(),/发送键，含附件和引用/);await root.locator('.activate').click();assert.equal((await lastAsk()).what,'deactivate');
  await send({switching:true});
  assert.equal(await root.locator('.strip:visible').count(),0);
  await send({layout:{left:480,right:1080,cy:1080,dark:true,menuTop:862,fill:'#353637'}});

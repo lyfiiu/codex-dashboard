@@ -123,6 +123,59 @@ button:disabled{cursor:default;opacity:.6}
 .toggle[aria-checked=true] .switch{background:var(--teal)}
 .toggle[aria-checked=true] .switch:after{margin-left:auto}
 .warn{color:var(--gold)}.bad{color:var(--red)}.ok{color:var(--teal)}
+/* The desktop client owns the theme. A modal dialog uses its top layer,
+   including when the composer is clipped or sits in a compact panel. */
+.confirm-dialog{
+  position:fixed;inset:0;margin:auto;width:min(420px,calc(100vw - 32px));
+  max-width:none;max-height:calc(100dvh - 32px);padding:22px 24px;
+  border:1px solid color-mix(in srgb,var(--ink) 9%,transparent);border-radius:21px;
+  background:var(--color-token-bg-elevated-primary,var(--surf));color:var(--ink);
+  font:inherit;text-align:left;letter-spacing:normal;pointer-events:auto;-webkit-app-region:no-drag;
+  box-shadow:0 4px 12px #0001,0 20px 60px #0002;overscroll-behavior:contain;
+  scrollbar-width:thin;scrollbar-color:var(--rail) transparent
+}
+.confirm-dialog[open]{display:flex;flex-direction:column;gap:14px}
+.confirm-dialog::backdrop{background:rgb(0 0 0/.34);pointer-events:auto}
+:host([data-pulse-theme=dark]) .confirm-dialog{
+  background:var(--color-token-bg-elevated-primary,var(--paper));
+  box-shadow:0 10px 36px #0004,0 24px 64px #0003
+}
+:host([data-pulse-theme=dark]) .confirm-dialog::backdrop{background:rgb(0 0 0/.5)}
+.confirm-head,.confirm-footer,.confirm-meta{display:flex;align-items:center;justify-content:space-between;gap:10px;flex:none}
+.confirm-head h2{margin:0;font-size:18px;font-weight:600;line-height:1.4;letter-spacing:-.3px}
+.confirm-close{display:grid;place-items:center;width:30px;height:30px;margin:-4px -7px -4px 0;
+  color:var(--sub);border-radius:50%;flex:none}
+.confirm-close svg{width:18px;height:18px}
+.confirm-close:hover,.confirm-cancel:hover{background:var(--hover);color:var(--ink)}
+.confirm-body{font-size:14px;line-height:1.65;overflow:auto;overscroll-behavior:contain;min-height:50px;
+  padding:1px 0;scrollbar-width:thin;scrollbar-color:var(--rail) transparent;overflow-wrap:anywhere}
+.confirm-description b{font-weight:600;font-variant-numeric:tabular-nums}
+.confirm-preview{margin-top:14px;border-radius:13px;background:var(--hover);padding:12px 14px}
+.confirm-meta,.confirm-note{color:var(--sub);font-size:12.5px;line-height:1.55}
+.confirm-meta{margin-bottom:6px;font-weight:500}
+.confirm-note{margin-top:10px}
+.confirm-text{max-height:min(190px,26dvh);white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;
+  scrollbar-width:thin;scrollbar-color:var(--hint) transparent;user-select:text;line-height:1.6}
+.confirm-footer{justify-content:flex-end;margin-top:7px;gap:9px}
+.confirm-once{margin-right:auto;color:var(--sub);font-size:12px}
+@media(max-width:310px){.confirm-once{display:none}}
+.confirm-footer button{min-height:36px;padding:7px 17px;border-radius:999px;font-size:13.5px;font-weight:550;
+  line-height:1.35;white-space:nowrap}
+.confirm-cancel{border:1px solid color-mix(in srgb,var(--ink) 18%,transparent)}
+.confirm-accept{background:var(--ink);color:var(--surf)}
+.confirm-accept:hover{opacity:.87}
+.confirm-dialog button:focus-visible,.confirm-text:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+@media(max-width:430px),(max-height:420px){
+  .confirm-dialog{padding:18px;border-radius:18px}
+  .confirm-dialog[open]{gap:10px}
+  .confirm-footer button{padding-inline:13px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .confirm-dialog[open]{animation:dashboard-enter .13s ease-out}
+  .confirm-dialog[open]::backdrop{animation:dashboard-dim .13s ease-out}
+  @keyframes dashboard-enter{from{opacity:0;transform:scale(.985)}to{opacity:1;transform:none}}
+  @keyframes dashboard-dim{from{opacity:0}to{opacity:1}}
+}
 /* The Windows region supplies the 16px outside corners. Keep the entire
    clipped area opaque and stationary, including the very first frame. */
 :host([data-native]) .menu,:host([data-native][data-pulse-theme]) .menu{

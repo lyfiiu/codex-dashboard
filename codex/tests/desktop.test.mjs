@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {setImmediate as next} from 'node:timers/promises';
 import {composerRoute,parsePath} from '../routes.mjs';
 import {endpoint,createView} from '../desktop.mjs';
-import {linkedTurn,enqueue,validCount} from '../resume.mjs';
+import {linkedTurn,validCount} from '../resume.mjs';
 import {Actions} from '../actions.mjs';
 import {display} from '../session.mjs';
 
@@ -31,40 +31,31 @@ test('page binding, desktop host and memory route remain distinct',()=>{
   assert.equal(composerRoute({ref:'nonsense'},null).family,'ambiguous');
 });
 
-test('the follow-up must be the next turn and match the server receipt, not just the text',async()=>{
-  const userMessage={type:'userMessage',clientId:'mine'};
+test('follow-ups require the exact turn observed after the click and its original parent',async()=>{
   const call=data=>async(method,args)=>{
     assert.equal(method,'thread/turns/list');assert.equal(args.threadId,id);assert.equal(args.limit,2);return {data};
   };
-  const top={id:other,items:[userMessage]};
-  const match=(data,client='mine')=>linkedTurn(call(data),id,turn,other,client);
-  assert.equal(await match([top,{id:turn}]),true);
-  assert.equal(await match([top,{id:turn}],'another'),false);
-  assert.equal(await match([top,{id:id}]),false);
+  const match=(data,receipt=other)=>linkedTurn(call(data),id,turn,other,receipt);
+  assert.equal(await match([{id:other},{id:turn}]),true);
+  assert.equal(await match([{id:other},{id:turn}],id),false);
+  assert.equal(await match([{id:other},{id}]),false);
   assert.equal(await match([{id:turn}]),null);
-  assert.equal(await match([{id:other,items:[]},{id:turn}]),null);
-  let client;
-  const receipt=await enqueue('unused',id,'继续',async(_,f)=>f(async(method,params)=>{
-    client=params.clientUserMessageId;
-    return {queuedSubmission:{id:'submission',clientUserMessageId:client}};
-  }));
-  assert.equal(receipt,client);assert.ok(client);
 });
 
-test('confirmation snapshots both the draft and bounded count and is consumed once',async()=>{
+test('confirmation binds the original composer and bounded count and is consumed once',async()=>{
   const approvals=[],grants=[],state={provider:'openai',turnId:turn,requested:'test',effort:'high',running:false,finishedTurn:turn};
   const ctl={tick(v){if(v.action)grants.push(v);return {canArm:true,nextTurn:true}}};
   const control=new Actions('unused',ctl,async(...args)=>{approvals.push(args);return true});
   const sample=display(state);
-  const arm=count=>control.tick(id,state,sample,{...sample,what:'arm',id,count,composer:{ok:true,text:'原任务\n继续'}});
+  const arm=count=>control.tick(id,state,sample,{...sample,what:'arm',id,count,composer:{ok:true,hasText:true,hasExtras:true}});
   for(const n of [0,-1,11,2.5,'3',false]){
     assert.equal(validCount(n),false);arm(n);
   }
   assert.equal(approvals.length,0);
   for(const n of [1,3,10]){
     arm(n);await next();control.tick(id,state,sample);control.tick(id,state,sample);
-    assert.deepEqual(approvals.at(-1).slice(3),['原任务\n继续',n,true]);
-    assert.equal(grants.at(-1).count,n);assert.equal(grants.at(-1).text,'原任务\n继续');
+    assert.deepEqual(approvals.at(-1).slice(3),[n,true]);
+    assert.equal(grants.at(-1).count,n);assert.deepEqual(grants.at(-1).composer,{hasText:true,hasExtras:true});
   }
   assert.equal(grants.length,3);
 });

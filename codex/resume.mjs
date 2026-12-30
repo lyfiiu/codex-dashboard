@@ -1,6 +1,5 @@
 // Each approved chain is scoped to one local thread. One confirmed 5h
 // interruption can consume at most one continuation from the chosen budget.
-import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { mkdir, open, stat } from 'node:fs/promises';
@@ -116,7 +115,7 @@ async function inspectThread(cli,home,id,turnId){
   return {...check,unchanged};
 }
 
-// A durable, exclusive claim precedes dispatch. Ambiguous CLI errors must not
+// A durable, exclusive claim precedes the click. Lost acknowledgements must not
 // cause another attempt, even from another helper or after a dashboard restart.
 async function claimOnce(directory, id, turnId){
   if(!validId(id)||!validId(turnId))return false;
@@ -128,49 +127,33 @@ async function claimOnce(directory, id, turnId){
   }catch(e){if(e.code==='EEXIST')return false;throw e}
 }
 
-export function resumeText(value='继续'){
-  if(typeof value!=='string'||value.length>1600||value.includes('\0'))return null;
-  return value.trim()||null;
-}
-
-// Use stdio so the user's draft never appears in command-line arguments.
-export function enqueue(cli,id,text,run=withServer){
-  if(!validId(id)||!resumeText(text))throw Error('无效的续跑任务');
-  return run(cli,async call=>{
-    const clientId=randomUUID();
-    const result=await call('thread/queue/add',{threadId:id,clientUserMessageId:clientId,
-      input:[{type:'text',text,text_elements:[]}]});
-    const receipt=result?.queuedSubmission;
-    if(!receipt?.id || receipt.clientUserMessageId && receipt.clientUserMessageId!==clientId)
-      throw Error('未确认投递');
-    return clientId;
-  });
-}
-
-// Only follow the turn created from our own submission, never a manually
-// entered message, even if both contain the same text.
-export async function linkedTurn(call,id,previous,current,clientId){
-  if(!clientId || !validId(previous) || !validId(current))return false;
-  const result=await call('thread/turns/list',{threadId:id,sortDirection:'desc',limit:2,itemsView:'summary',deferImages:true});
+// The renderer reports the new turn ID after the native send button clears
+// the composer. Only follow that exact turn, with the failed one as its parent.
+export async function linkedTurn(call,id,previous,current,receipt){
+  if(!validId(previous)||!validId(current)||current!==receipt||current===previous)return false;
+  const result=await call('thread/turns/list',{threadId:id,sortDirection:'desc',limit:2,itemsView:'notLoaded'});
   const [top,parent]=result.data||[];
-  if(!top || top.id===previous)return null;
-  if(top.id!==current||parent?.id!==previous)return false;
-  const input=top.items?.find(item=>item.type==='userMessage');
-  return input?input.clientId===clientId:null;
+  if(!top||top.id===previous)return null;
+  return top.id===current&&parent?.id===previous;
 }
 
 export function createResume({
   cli, home, now=Date.now,
   directory=join(process.env.LOCALAPPDATA||homedir(),'Programs','CodexAntigrative','resume-claims'),
   inspect=(id,turnId)=>inspectThread(cli,home,id,turnId),
-  send=(id,text)=>enqueue(cli,id,text),
+  prepare,
   follow=(...args)=>withServer(cli,call=>linkedTurn(call,...args)),
   backgroundReader=id=>new Reader(id,home)
 }={}){
-  let active, last, disposed=false;
+  let disposed=false;
+  const tasks=new Map(),outcomes=new Map();
+  // Map identity also invalidates callbacks from a cancelled/replaced job.
+  const live=task=>tasks.get(task.id)===task;
   const done=(task,phase,message)=>{
-    if(active!==task)return;
-    last={id:task.id,turnId:task.turnId,phase,message,sent:task.sent,count:task.count};active=undefined;
+    if(!live(task))return;
+    tasks.delete(task.id);
+    outcomes.set(task.id,{turnId:task.turnId,phase,message,sent:task.sent,count:task.count});
+    if(outcomes.size>128)outcomes.delete(outcomes.keys().next().value);
   };
   const update=(task,phase,message,delay=0)=>{
     task.phase=phase;task.message=message;task.next=now()+delay;
@@ -182,7 +165,7 @@ export function createResume({
       if(!await task.reader.read())return cancel(task,'找不到原始会话');
       state=task.reader.state;
     }
-    if(task!==active || state.reading)return;
+    if(!live(task)||state.reading)return;
     if(state.provider!=='openai'||!validId(state.turnId))return cancel(task,'无法核对原会话，已关闭续跑');
     if(task.awaitNext||task.receipt){
       if(state.turnId===task.turnId){
@@ -194,13 +177,16 @@ export function createResume({
       if(task.receipt){
         const nextId=state.turnId;
         const matched=await follow(task.id,task.turnId,nextId,task.receipt);
-        if(active!==task)return;
+        if(!live(task))return;
         if(state.turnId!==nextId)return cancel(task,'已开始其他轮次，已关闭续跑');
         if(matched==null&&now()<task.linkUntil)return update(task,'submitted','核对续跑消息',2500);
         if(!matched)return cancel(task,'新一轮与续跑消息不匹配，已停止');
       }
       task.turnId=state.turnId;task.turnNumber=state.turnNumber;
       task.awaitNext=false;task.receipt=null;task.resetAt=null;
+      // The client consumed the previous draft. Each new interruption uses
+      // the live contents of that turn's own composer.
+      task.hasText=false;task.hasExtras=false;task.claimed=false;
     }
     if(state.turnId!==task.turnId)return cancel(task,'原轮次已变化，已取消续跑');
     if(state.running===true)return update(task,'armed','本轮因 5h 额度耗尽中断时自动继续',2500);
@@ -214,7 +200,7 @@ export function createResume({
     if(task.resetAt>now())return update(task,'waiting','等待 5h 重置，届时核对实际额度',Math.min(20_000,task.resetAt-now()));
     update(task,'checking','正在核对官方额度与原轮次');
     const result=await inspect(task.id,task.turnId);
-    if(active!==task)return;
+    if(!live(task))return;
     if(result.block)return cancel(task,result.block);
     const failedAt=state.errorAt || result.failedAt;
     if(!task.resetAt && failedAt && now()-failedAt>windowMs)
@@ -228,54 +214,74 @@ export function createResume({
     const freshWindow=result.resetAt>now() || (result.used===0 && result.resetAt===null);
     if(!result.available || !freshWindow)
       return update(task,'waiting','尚未确认额度恢复，稍后再查',60_000);
-    if(!await claimOnce(directory,task.id,task.turnId))return done(task,'handled','本轮已有投递记录，不再重复发送');
-    if(active!==task)return;
-    if(result.unchanged && !result.unchanged())return cancel(task,'会话已变化，已停止投递');
-    task.committed=true;
-    update(task,'sending','正在提交原会话队列');
+    const {id,turnId,hasText,hasExtras}=task;
+    const lease=await prepare({id,turnId,hasText,hasExtras},()=>live(task));
     try{
-      const receipt=await send(task.id,task.text);
-      if(active!==task)return;
+      if(!live(task))return;
+      if(lease.wait)return update(task,'waiting',lease.wait,12_000);
+      if(result.unchanged&&!result.unchanged())return cancel(task,'会话已变化，已停止发送');
+      if(!task.claimed&&!await claimOnce(directory,id,turnId))
+        return done(task,'handled','本轮已有发送记录，不再重复发送');
+      if(!live(task))return;
+      task.claimed=true;
+      if(result.unchanged&&!result.unchanged())return cancel(task,'会话已变化，已停止发送');
+      task.committed=true;
+      update(task,'sending','正在原聊天栏发送');
+      let resultClick;
+      try{resultClick=await lease.send()}
+      catch{return done(task,'unknown','未确认发送结果，请检查原会话。不会重发')}
+      if(!live(task))return;
+      if(resultClick?.wait){
+        // Explicit refusal before a click is the only retryable response.
+        task.committed=false;
+        return update(task,'waiting',resultClick.wait,12_000);
+      }
+      if(!resultClick?.receipt)return done(task,'unknown','未确认新轮次，已停止续跑');
       task.sent++;
-      if(task.sent>=task.count)return done(task,'queued','已提交 '+task.sent+' 次续跑，达到上限');
-      if(!receipt||typeof receipt!=='string')return done(task,'queued','已提交，未取得消息标识，后续预约已停止');
+      if(task.sent>=task.count)return done(task,'queued','已续跑 '+task.sent+' 次，达到上限');
       task.lastReset=task.resetAt;task.resetAt=null;task.committed=false;
-      task.receipt=receipt;task.linkUntil=now()+120_000;
-      update(task,'submitted','已提交，等待客户端开始续跑',1000);
-    }catch{done(task,'unknown','投递结果未确认，请检查原会话。不会重发')}
+      task.receipt=resultClick.receipt;task.linkUntil=now()+120_000;
+      update(task,'submitted','已发送，正在核对续跑轮次',1000);
+    }finally{await lease.release?.()}
   }
-  function tick({id,state,action,text,count=1}={}){
-    const eligibleNow=!!cli && !disposed && validId(id) && (eligible(state)||idle(state));
-    if(active?.id===id && active && !active.committed){
-      if(action==='cancel')cancel(active,'已关闭续跑');
-      else if(state && !state.reading && state.turnId!==active.turnId){
-        if(!active.receipt&&!active.awaitNext)cancel(active,'已开始新一轮，已关闭续跑');
-        else active.next=0;
+  function tick({id,state,action,composer,count=1}={}){
+    const eligibleNow=!!cli && !!prepare && !disposed && validId(id) && (eligible(state)||idle(state));
+    const current=tasks.get(id);
+    if(current&&!current.committed){
+      if(action==='cancel')cancel(current,'已关闭续跑');
+      else if(state && !state.reading && state.turnId!==current.turnId){
+        if(!current.receipt&&!current.awaitNext)cancel(current,'已开始新一轮，已关闭续跑');
+        else current.next=0;
       }
     }
-    const blocked=last?.id===id&&last?.turnId===state?.turnId&&['queued','handled','unknown'].includes(last?.phase);
-    if(!active && eligibleNow && !blocked && action==='arm' && validCount(count) && resumeText(text)){
-      active={id,text:resumeText(text),turnId:state.turnId,turnNumber:state.turnNumber,count,sent:0,
-        awaitNext:idle(state),phase:'armed',message:'已开启',next:0,resetAt:null,lastReset:0};
-      last=undefined;
+    const blocked=()=>{const last=outcomes.get(id);return last&&last.turnId===state?.turnId&&
+      ['queued','handled','unknown'].includes(last.phase)};
+    if(!tasks.has(id)&&eligibleNow&&!blocked()&&action==='arm'&&validCount(count)){
+      tasks.set(id,{id,hasText:composer?.hasText===true,hasExtras:composer?.hasExtras===true,turnId:state.turnId,turnNumber:state.turnNumber,count,sent:0,
+        awaitNext:idle(state),phase:'armed',message:'已开启',next:0,resetAt:null,lastReset:0});
+      outcomes.delete(id);
     }
-    if(active && !active.pending && now()>=active.next){
-      const task=active;
+    // Monitor every armed thread even when the composer is hidden. Only its
+    // own foreground snapshot can stand in for its background reader.
+    for(const task of tasks.values()){
+      if(task.pending||now()<task.next)continue;
       task.pending=true;
       void monitor(task,task.id===id?state:null).catch(()=>{
-        if(active===task)update(task,'waiting','核验暂不可用，稍后重试',60_000);
+        if(live(task))update(task,'waiting','核验暂不可用，稍后重试',60_000);
       }).finally(()=>{task.pending=false});
     }
-    if(active && active.id===id){
+    const active=tasks.get(id),activeCount=tasks.size;
+    if(active){
       const {phase,message,resetAt,count,sent}=active;
-      return {enabled:true,phase,message,resetAt,count,sent,remaining:count-sent,
-        draftChars:active.text==='继续'?0:Array.from(active.text).length,canArm:false};
+      return {enabled:true,activeCount,phase,message,resetAt,count,sent,remaining:count-sent,
+        canArm:false};
     }
-    const recent=last && last.id===id && last.turnId===state?.turnId?last:null;
-    const hint=active?'另一个会话已预约续跑':eligibleNow?'':state?.reading?'正在加载任务':
+    const last=outcomes.get(id);
+    const recent=last?.turnId===state?.turnId?last:null;
+    const hint=eligibleNow?'':state?.reading?'正在加载任务':
       state?.provider!=='openai'?'仅支持本机 OpenAI 任务':'等待本机会话的首轮记录';
-    return {enabled:false,phase:recent?.phase||'off',message:recent?.message||hint,
-      nextTurn:idle(state),resetAt:null,canArm:eligibleNow&&!active&&!blocked};
+    return {enabled:false,activeCount,phase:recent?.phase||'off',message:recent?.message||hint,
+      nextTurn:idle(state),resetAt:null,canArm:eligibleNow&&!blocked()};
   }
-  return {tick,dispose(){disposed=true;active=undefined}};
+  return {tick,dispose(){disposed=true;tasks.clear();outcomes.clear()}};
 }

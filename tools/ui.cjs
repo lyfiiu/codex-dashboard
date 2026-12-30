@@ -119,7 +119,7 @@ try{
    root.append(preview);
    const label=document.createElement('div');
    label.style.cssText='position:fixed;top:23px;left:45px;right:45px;display:flex;justify-content:space-between;align-items:baseline;font-size:18px;font-weight:600;letter-spacing:-.3px';
-   label.textContent='Codex Dashboard  3.5';
+   label.textContent='Codex Dashboard  3.6';
    const info=document.createElement('span');info.style.cssText='font-size:12px;color:#a1a1a1;font-weight:400';
    info.textContent='独立面板预览    ·    示例数据';label.append(info);
    preview.append(label);
@@ -145,7 +145,7 @@ try{
    title.textContent='Codex Dashboard   /   聊天种类';
    title.style.cssText='position:fixed;top:32px;left:44px;font-size:19px;letter-spacing:-.4px;font-weight:600';
    const tag=document.createElement('div');
-   tag.textContent='3.5    ·    示例数据';
+   tag.textContent='3.6    ·    示例数据';
    tag.style.cssText='position:fixed;top:40px;right:44px;color:#aaa;font-size:12px';
    samples.append(title,tag);
    for(const [i,chat] of profiles.entries()){

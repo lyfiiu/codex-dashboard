@@ -20,7 +20,7 @@ if(cli==='--remove'){
   }
   process.exit(0);
 }
-let host,worker,closing=false,lastStatus='',lastView='',lastRevision=0,packet=null,switching=false;
+let host,worker,closing=false,lastStatus='',lastView='',lastRevision=0,packet=null,switching=false,composerCommand;
 function status(rendered){
   const line=JSON.stringify({version:3,pid:process.pid,mountMode:'desktop',attached:!!rendered?.active,
     visible:!!rendered?.visible,region:!!rendered?.visible,rendered:{...rendered,mounted:!!rendered}});
@@ -35,6 +35,7 @@ function start(){
   lines.on('line',line=>{
     try{
       const data=JSON.parse(line);
+      if(data.composerCommand){composerCommand=data.composerCommand;return}
       if(data.revision!==lastRevision)return;
       if(data.switching){packet=null;switching=true}
       if(data.update)packet=data;
@@ -53,11 +54,12 @@ while(!closing&&active()){
     }
     const wake=Date.now()-last>10_000;
     if(wake){send({wake:true});lastView=''}
-    const outgoing={...packet,switching,wake};packet=null;switching=false;
+    const outgoing={...packet,switching,wake,composerCommand:wake?undefined:composerCommand};composerCommand=null;packet=null;switching=false;
     const result=await host.evaluate(exchange(outgoing));
     if(!result)throw Error('Waiting for view');
     last=Date.now();failures=0;
-    const {surface,revision,ask,composer,rendered}=result;
+    const {surface,revision,ask,composer,rendered,composerResult}=result;
+    if(composerResult)send({composerResult});
     const view=JSON.stringify([revision,surface]);
     if(outgoing.switching||lastView!==view){
       lastView=view;lastRevision=revision;
@@ -67,6 +69,8 @@ while(!closing&&active()){
     status(rendered);
     await delay(ask?25:100);
   }catch(e){
+    composerCommand=null;
+    if(host&&worker&&!closing)send({detached:true});
     host?.close();host=null;
     status(null);
     if(++failures===20){

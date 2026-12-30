@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {setImmediate as next} from 'node:timers/promises';
 import {Activation,scope,readQuota} from '../activation.mjs';
 import {Actions} from '../actions.mjs';
-import {enqueue,resumeText} from '../resume.mjs';
 import {resolveSurface,remoteSnapshot} from '../surface.mjs';
 import {sampleStyle,styleChange} from '../passive.mjs';
 import {History} from '../history.mjs';
@@ -110,17 +109,12 @@ test('only identical account, provider and model share a fingerprint across effo
   assert.equal(start().tick(other,state,{...local,model:'another'}).report,undefined);
   assert.equal(a.tick(other,{...state,user:'u2'},local).report,undefined);
 });
-test('an edited message goes into the native confirmation and the bound turn without shell expansion',async()=>{
-  const text='继续上一步\n保持 $HOME 与 "引号" 原样';
-  const seen=[],ctl={tick:arg=>{if(arg.action)seen.push(arg.text);return {canArm:true}}};
-  const a=new Actions('fake',ctl,async(...args)=>{seen.push(args[3]);return true});
-  a.tick(id,state,local,{...local,id,what:'arm',text:'ignored renderer text',composer:{ok:true,text}});await next();a.tick(id,state,local);
-  await enqueue('fake',id,text,async(_,f)=>f(async(method,params)=>{
-    assert.equal(method,'thread/queue/add');assert.equal(params.threadId,id);
-    seen.push(params.input[0].text);return {queuedSubmission:{id:other}};
-  }));
-  assert.deepEqual(seen,[text,text,text]);assert.equal(resumeText(),'继续');
-  for(const value of [' ','a'.repeat(1601),'a\0b',null])assert.equal(resumeText(value),null);
+test('only presence flags leave the native editor, no plain-text fallback',async()=>{
+  const seen=[],ctl={tick:arg=>{if(arg.action)seen.push(arg.composer);return {canArm:true}}};
+  const a=new Actions('fake',ctl,async()=>true);
+  const composer={ok:true,hasText:true,hasExtras:true,text:'discard',attachment:'discard'};
+  a.tick(id,state,local,{...local,id,what:'arm',text:'ignored',composer});await next();a.tick(id,state,local);
+  assert.deepEqual(seen,[{hasText:true,hasExtras:true}]);
 });
 test('an exact thread ID is required for local actions, even with a unique title',()=>{
   const view={local:true,title:'demo',model:'gpt-6-sol'},rows=[{id,name:'demo',host:'local',source:'state'}];
